@@ -103,7 +103,7 @@ __NAME__ = {}
 ---HERDR_SOCKET_PATH is set and not empty, zellij when ZELLIJ is set and
 ---ZELLIJ_PANE_ID is set and not empty, the Herdr app's when HC_TERMINAL_ID and
 ---HC_TERMINAL_SOCKET are set and not empty, "rex" when REX_SERVER and
----REX_SESSION are both set), the one named, running nothing; naming several,
+---either REX_BLOCK or REX_SESSION are set), the one named, running nothing; naming several,
 ---the first multiplexer whose __NAME__.inside proves, tmux's, herdr's,
 ---zellij's then herdr_app's, else "rex" if named; else nil. The multiplexers'
 ---are their tables, as __NAME__.builtin.tmux(), __NAME__.builtin.herdr(),

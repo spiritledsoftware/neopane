@@ -147,8 +147,8 @@ pub(crate) fn by_proofs(
         Choice::None if defaulted.named.is_empty() => Chosen::None {
             why: "none of tmux's variables (TERM_PROGRAM=tmux, TMUX), herdr's \
                   (TERM_PROGRAM=herdr, HERDR_SOCKET_PATH), zellij's (ZELLIJ, ZELLIJ_PANE_ID), \
-                  the Herdr app's (HC_TERMINAL_ID, HC_TERMINAL_SOCKET) or Rex's (REX_SERVER, \
-                  REX_SESSION) are set"
+                  the Herdr app's (HC_TERMINAL_ID, HC_TERMINAL_SOCKET) or Rex's (REX_SERVER \
+                  and REX_BLOCK or REX_SESSION) are set"
                 .into(),
         },
         Choice::None => Chosen::None {
@@ -203,14 +203,15 @@ impl DefaultRun {
     }
 }
 
-/// Starts connecting to the Rex server and session `env` names. One that
-/// can't be reached, as when the variables are stale, means none.
+/// Starts connecting to the Rex server and Rex session (or Rex block) `env`
+/// names. One that can't be reached, as when the variables are stale, means
+/// none.
 fn start_rex(env: &Env, connect: &mut Connect, since: Instant) -> Chosen {
-    let var =
-        |name: &str| String::from_utf8_lossy(env_value(env, name).unwrap_or_default()).into_owned();
-    let (server, session) = (var("REX_SERVER"), var("REX_SESSION"));
+    let server =
+        String::from_utf8_lossy(env_value(env, "REX_SERVER").unwrap_or_default()).into_owned();
     let started = connect(&server).and_then(|stream| {
-        RexProvider::connecting(stream, &session).map_err(|e| std::io::Error::other(e.to_string()))
+        let target = crate::providers::rex::target_in(env).map_err(std::io::Error::other)?;
+        RexProvider::connecting(stream, target).map_err(|e| std::io::Error::other(e.to_string()))
     });
     match started {
         Ok(rex) => Chosen::Provider {
@@ -633,6 +634,25 @@ mod tests {
             Ok(ours.take().unwrap())
         });
         let Chosen::Provider { held, spent } = now(in_rex, Some("tmux"), &mut connect) else {
+            panic!("chose none");
+        };
+        assert_eq!("rex", held.name());
+        assert!(spent < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn rex_is_chosen_connecting_by_block() {
+        let in_rex = env(&[
+            ("REX_SERVER", "unix:///s"),
+            ("REX_BLOCK", "block:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50"),
+        ]);
+        let (ours, _theirs) = UnixStream::pair().unwrap();
+        let mut ours = Some(ours);
+        let mut connect: Connect = Box::new(move |url| {
+            assert_eq!("unix:///s", url);
+            Ok(ours.take().unwrap())
+        });
+        let Chosen::Provider { held, spent } = now(in_rex, None, &mut connect) else {
             panic!("chose none");
         };
         assert_eq!("rex", held.name());

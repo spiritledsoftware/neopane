@@ -33,12 +33,12 @@ pub fn help() -> String {
             "where daemons keep their files, instead of /tmp",
         ),
         (
-            "REX_SERVER, REX_SESSION".to_string(),
+            "REX_SERVER, REX_BLOCK".to_string(),
             "set in a Rex pane: Rex gives each window a pane",
         ),
         (
-            "REX_BLOCK".to_string(),
-            "the Rex block a terminal runs in, as Rex checks",
+            "REX_SESSION".to_string(),
+            "fallback Rex session for older Rex versions",
         ),
     ];
     let width = env.iter().map(|(name, _)| name.len()).max().unwrap_or(0) + 2;
@@ -117,7 +117,7 @@ pub fn debug_help() -> String {
         A stand-in daemon: drive the terminals of panes that connect.
   {n} debug-rex SOCKET
         Open a split in this Rex session and drive its pane; print Rex
-        events. It reads REX_SERVER, REX_SESSION and REX_BLOCK.
+        events. It reads REX_SERVER and REX_BLOCK (or REX_SESSION).
 "
     )
 }

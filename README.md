@@ -402,21 +402,23 @@ own, and Neovim's screen is the current pane's size.
 https://github.com/user-attachments/assets/78514eef-facf-47f8-b9fb-c2eadadda627
 
 Rex's pane provider is built in. An attach chooses Rex when `REX_SERVER` and
-`REX_SESSION` are set in its environment, as Rex sets them in every Rex block: the
-daemon connects to that Rex server and Rex session, as the client `neopane`, and
-each window gets a Rex block of its own beside the one it was opened from,
-labelled `neopane`. Rex checks the choice: the terminal must be the Rex block
-`REX_BLOCK` names, its terminal compared with the terminal of that block's
-process. The choice fails, with a warning in Neovim, in a terminal started
-from a Rex shell, such as a Ghostty window, which inherited stale `REX_*`, or
-one whose `REX_BLOCK` is unset or names another Rex block. A later attach is in
-Rex's reach in a Rex block of the same server and Rex session, found by its
-`REX_BLOCK`. The variables, read from the attach's environment, never the
-daemon's own:
+either `REX_BLOCK` or `REX_SESSION` are set in its environment, as Rex sets
+`REX_SERVER` and `REX_BLOCK` in every Rex block: the daemon resolves
+`REX_BLOCK` to its Rex session (falling back to `REX_SESSION` on older Rex
+versions), connects to that Rex server and Rex session, as the client
+`neopane`, and each window gets a Rex block of its own beside the one it was
+opened from, labelled `neopane`. Rex checks the choice: the terminal must be
+the Rex block `REX_BLOCK` names, its terminal compared with the terminal of
+that block's process. The choice fails, with a warning in Neovim, in a terminal
+started from a Rex shell, such as a Ghostty window, which inherited stale
+`REX_*`, or one whose `REX_BLOCK` is unset or names another Rex block. A later
+attach is in Rex's reach in a Rex block of the same server and Rex session,
+found by its `REX_BLOCK`. The variables, read from the attach's environment,
+never the daemon's own:
 
 - `REX_SERVER`: the URL of the Rex server to connect to.
-- `REX_SESSION`: the Rex session to open Rex blocks in.
-- `REX_BLOCK`: the id of the Rex block the attach runs in, which Rex checks.
+- `REX_BLOCK`: the id of the Rex block the attach runs in, used to resolve its Rex session and checked by Rex.
+- `REX_SESSION`: fallback Rex session id for older Rex versions without `target.resolve`.
 
 Rex's connection lasts as long as Rex is the daemon's pane provider: it
 closes when no Rex block is left attached, or when Rex quits or fails, and a
@@ -610,10 +612,10 @@ A running daemon takes only [+LINE] FILE. To open a file named like a
 command, write ./list. To edit with it, set EDITOR=neopane.
 
 Environment:
-  NEOPANE_LOG              how much daemons log: warn, info (default), debug
-  NEOPANE_TMPDIR           where daemons keep their files, instead of /tmp
-  REX_SERVER, REX_SESSION  set in a Rex pane: Rex gives each window a pane
-  REX_BLOCK                the Rex block a terminal runs in, as Rex checks
+  NEOPANE_LOG            how much daemons log: warn, info (default), debug
+  NEOPANE_TMPDIR         where daemons keep their files, instead of /tmp
+  REX_SERVER, REX_BLOCK  set in a Rex pane: Rex gives each window a pane
+  REX_SESSION            fallback Rex session for older Rex versions
 
 Each daemon keeps its files in $NEOPANE_TMPDIR, else /tmp, under
 /neopane-<uid>/<daemon name>/, and logs to `log` there. The log stays after
@@ -889,9 +891,9 @@ Leftover `neorex-<uid>` directories from before the rename are left alone.
   daemon chose no pane provider. With a warning in Neovim (`:messages`), Rex
   couldn't be reached or attached, or didn't confirm the terminal is the
   Rex block `REX_BLOCK` names, as for a terminal started from a Rex shell;
-  without one, `REX_SERVER` or `REX_SESSION` is unset, or `NEOPANE_PROVIDER`
-  is `none`. `neopane provider check` runs the same choice here and says
-  which; so does the log.
+  without one, `REX_SERVER` or `REX_BLOCK` (and `REX_SESSION`) is unset, or
+  `NEOPANE_PROVIDER` is `none`. `neopane provider check` runs the same choice
+  here and says which; so does the log.
 - `neopane: config: …` in Neovim and `none (config error)` in `neopane list`:
   your config failed or returned something malformed. `neopane provider
   check` shows every problem
@@ -1061,7 +1063,7 @@ own:
 | `neopane debug-events [NVIM-ARGS...]` | runs Neovim and prints the redraw events it sends |
 | `neopane debug-tui [NVIM-ARGS...]` | runs Neovim in this terminal through neopane's renderer |
 | `neopane debug-panes SOCKET` | a stand-in daemon: drives the terminals of panes that connect |
-| `neopane debug-rex SOCKET` | opens a split in this Rex session and drives its pane, printing Rex events; it reads `REX_SERVER`, `REX_SESSION` and `REX_BLOCK` from its own environment |
+| `neopane debug-rex SOCKET` | opens a split in this Rex session and drives its pane, printing Rex events; it reads `REX_SERVER` and `REX_BLOCK` (or `REX_SESSION`) from its own environment |
 
 A requested pane's terminal runs the hidden `neopane attach --address A
 --pane ID`, which hands its terminal to the daemon

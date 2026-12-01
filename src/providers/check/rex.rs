@@ -76,8 +76,14 @@ pub(super) fn probe(attach: &Attach, finding: Option<&Tty>) -> (RexReport, Optio
     let Some(tty) = finding else {
         return (report, None);
     };
-    let session = var("REX_SESSION");
-    let mut rex = match RexProvider::attaching(client, &session) {
+    let target = match crate::providers::rex::target_in(&attach.env) {
+        Ok(t) => t,
+        Err(why) => {
+            report.error = Some(why);
+            return (report, None);
+        }
+    };
+    let mut rex = match RexProvider::attaching(client, target) {
         Ok(p) => p,
         Err(e) => {
             report.error = Some(format!("can't ask Rex: {e}"));

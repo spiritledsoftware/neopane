@@ -762,7 +762,8 @@ fn a_find_asked_while_connecting_waits_for_the_session_attach() {
     use crate::rex::client::tests::{answer_hello, answer_upgrade};
     let block = "block:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50";
     let (ours, mut theirs) = UnixStream::pair().unwrap();
-    let mut p = RexProvider::connecting(ours, "session:s").unwrap();
+    let mut p =
+        RexProvider::connecting(ours, session::Target::Session("session:s".into())).unwrap();
     p.ask(AskId(9), find_block(block));
     // Rex is slow: nothing to tell, and nothing waits
     p.on_ready(0);
@@ -825,7 +826,8 @@ fn a_find_asked_while_connecting_waits_for_the_session_attach() {
 fn a_refused_session_attach_is_gone() {
     use crate::rex::client::tests::{answer_hello, answer_upgrade};
     let (ours, mut theirs) = UnixStream::pair().unwrap();
-    let mut p = RexProvider::connecting(ours, "session:gone").unwrap();
+    let mut p =
+        RexProvider::connecting(ours, session::Target::Session("session:gone".into())).unwrap();
     p.ask(
         AskId(9),
         find_block("block:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50"),
@@ -841,6 +843,261 @@ fn a_refused_session_attach_is_gone() {
         matches!(&told[..], [ProviderEvent::Gone { reason }] if reason.contains("session_not_found")),
         "{told:?}"
     );
+}
+
+// Connecting by REX_BLOCK resolves the block's current Rex session via
+// target.resolve (overriding any stale REX_SESSION fallback) before attaching;
+// asks wait until attached.
+#[test]
+fn a_find_asked_while_resolving_waits_for_resolve_then_attach() {
+    use crate::rex::client::tests::{answer_hello, answer_upgrade};
+    let block = "block:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50";
+    let (ours, mut theirs) = UnixStream::pair().unwrap();
+    let mut p = RexProvider::connecting(
+        ours,
+        session::Target::Block {
+            block: block.into(),
+            fallback_session: Some("session:stale".into()),
+        },
+    )
+    .unwrap();
+    assert_eq!(vec!["REX_SERVER"], p.context_vars());
+    p.ask(AskId(9), find_block(block));
+    p.on_ready(0);
+    assert!(events(&mut p).is_empty());
+
+    answer_upgrade(&mut theirs);
+    p.on_ready(0);
+    answer_hello(&mut theirs);
+    p.on_ready(0);
+    assert!(events(&mut p).is_empty());
+
+    let resolve = read_request(&mut theirs);
+    assert_eq!(
+        (
+            "target.resolve",
+            json!({ "kinds": ["session"], "queries": [block] })
+        ),
+        (
+            resolve["method"].as_str().unwrap(),
+            resolve["payload"].clone()
+        )
+    );
+    assert!(nothing_more_sent(&theirs));
+
+    reply(
+        &mut p,
+        &mut theirs,
+        1,
+        json!({
+            "results": [{
+                "query": block,
+                "status": "resolved",
+                "target": {
+                    "kind": "session",
+                    "session_id": "session:s",
+                    "label": "work"
+                }
+            }]
+        }),
+    );
+    assert!(events(&mut p).is_empty());
+    let attach = read_request(&mut theirs);
+    assert_eq!(
+        ("session.attach", json!({ "session_id": "session:s" })),
+        (
+            attach["method"].as_str().unwrap(),
+            attach["payload"].clone()
+        )
+    );
+    assert!(nothing_more_sent(&theirs));
+
+    let view = json!({ "revision": 3, "active_window_id": "window:w", "windows": [] });
+    reply(
+        &mut p,
+        &mut theirs,
+        2,
+        json!({ "client_id": "client:c", "view": view }),
+    );
+    assert!(matches!(&events(&mut p)[..], [ProviderEvent::Layout(_)]));
+    let process = read_request(&mut theirs);
+    assert_eq!(
+        (
+            "com.superlogical.terminal.process",
+            json!({ "session_id": "session:s", "block_id": block })
+        ),
+        (
+            process["method"].as_str().unwrap(),
+            process["payload"].clone()
+        )
+    );
+    reply(
+        &mut p,
+        &mut theirs,
+        3,
+        json!({ "child": { "pid": 1, "user_id": 0, "name": "login" } }),
+    );
+    assert_eq!(
+        vec![answered(9, Outcome::Done(Answer::Terminal(block.into())))],
+        events(&mut p)
+    );
+}
+
+#[test]
+fn a_block_with_no_session_is_gone() {
+    use crate::rex::client::tests::{answer_hello, answer_upgrade};
+    let block = "block:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50";
+    let (ours, mut theirs) = UnixStream::pair().unwrap();
+    let mut p = RexProvider::connecting(
+        ours,
+        session::Target::Block {
+            block: block.into(),
+            fallback_session: None,
+        },
+    )
+    .unwrap();
+    p.ask(AskId(9), find_block(block));
+    answer_upgrade(&mut theirs);
+    p.on_ready(0);
+    answer_hello(&mut theirs);
+    p.on_ready(0);
+    read_request(&mut theirs);
+    reply(
+        &mut p,
+        &mut theirs,
+        1,
+        json!({ "results": [{ "query": block, "status": "not_found" }] }),
+    );
+    let told = events(&mut p);
+    assert!(
+        matches!(&told[..], [ProviderEvent::Gone { reason }] if reason.contains("not_found")),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn a_refused_target_resolve_is_gone() {
+    use crate::rex::client::tests::{answer_hello, answer_upgrade};
+    let block = "block:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50";
+    let (ours, mut theirs) = UnixStream::pair().unwrap();
+    let mut p = RexProvider::connecting(
+        ours,
+        session::Target::Block {
+            block: block.into(),
+            fallback_session: None,
+        },
+    )
+    .unwrap();
+    answer_upgrade(&mut theirs);
+    p.on_ready(0);
+    answer_hello(&mut theirs);
+    p.on_ready(0);
+    read_request(&mut theirs);
+    refuse(&mut p, &mut theirs, 1, "method_not_found");
+    let told = events(&mut p);
+    assert!(
+        matches!(&told[..], [ProviderEvent::Gone { reason }] if reason.contains("method_not_found")),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn a_refused_target_resolve_falls_back_to_rex_session_on_older_servers() {
+    use crate::rex::client::tests::{answer_hello, answer_upgrade};
+    let block = "block:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50";
+    let (ours, mut theirs) = UnixStream::pair().unwrap();
+    let mut p = RexProvider::connecting(
+        ours,
+        session::Target::Block {
+            block: block.into(),
+            fallback_session: Some("session:old".into()),
+        },
+    )
+    .unwrap();
+    p.ask(AskId(9), find_block(block));
+    answer_upgrade(&mut theirs);
+    p.on_ready(0);
+    answer_hello(&mut theirs);
+    p.on_ready(0);
+    read_request(&mut theirs);
+    // older Rex server without target.resolve falls back to REX_SESSION
+    refuse(&mut p, &mut theirs, 1, "method_not_found");
+    assert!(events(&mut p).is_empty());
+    let attach = read_request(&mut theirs);
+    assert_eq!(
+        ("session.attach", json!({ "session_id": "session:old" })),
+        (
+            attach["method"].as_str().unwrap(),
+            attach["payload"].clone()
+        )
+    );
+    let view = json!({ "revision": 1, "active_window_id": "window:w", "windows": [] });
+    reply(
+        &mut p,
+        &mut theirs,
+        2,
+        json!({ "client_id": "client:c", "view": view }),
+    );
+    assert!(matches!(&events(&mut p)[..], [ProviderEvent::Layout(_)]));
+    let process = read_request(&mut theirs);
+    assert_eq!(
+        (
+            "com.superlogical.terminal.process",
+            json!({ "session_id": "session:old", "block_id": block })
+        ),
+        (
+            process["method"].as_str().unwrap(),
+            process["payload"].clone()
+        )
+    );
+}
+
+#[test]
+fn target_in_prefers_valid_block_with_session_fallback() {
+    let block = "block:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50";
+    let env = |pairs: &[(&str, &str)]| -> Vec<(Vec<u8>, Vec<u8>)> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec()))
+            .collect()
+    };
+    assert_eq!(
+        Ok(session::Target::Block {
+            block: block.into(),
+            fallback_session: Some("session:s".into()),
+        }),
+        target_in(&env(&[("REX_SESSION", "session:s"), ("REX_BLOCK", block)]))
+    );
+    assert_eq!(
+        Ok(session::Target::Block {
+            block: block.into(),
+            fallback_session: None,
+        }),
+        target_in(&env(&[("REX_BLOCK", block)]))
+    );
+    assert_eq!(
+        Ok(session::Target::Block {
+            block: block.into(),
+            fallback_session: None,
+        }),
+        target_in(&env(&[("REX_SESSION", ""), ("REX_BLOCK", block)]))
+    );
+    assert_eq!(
+        Ok(session::Target::Session("session:s".into())),
+        target_in(&env(&[("REX_SESSION", "session:s")]))
+    );
+    // a label like "work" must not be passed to target.resolve as a block id
+    assert!(target_in(&env(&[("REX_BLOCK", "work")])).is_err());
+    // a 42-byte string without the block: prefix isn't a block id either
+    assert!(
+        target_in(&env(&[(
+            "REX_BLOCK",
+            "other:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50"
+        )]))
+        .is_err()
+    );
+    assert!(target_in(&env(&[])).is_err());
+    assert!(target_in(&env(&[("REX_SESSION", ""), ("REX_BLOCK", "")])).is_err());
 }
 
 /// A leaf of a Rex view's layout: block `n`.

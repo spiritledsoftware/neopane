@@ -1100,9 +1100,15 @@ fn provider_show_prints_what_builtin_returns() {
 fn default_agrees_with_the_daemons() {
     let source = "return { provider = function(attach) return {name}.default(attach) end }";
     // set means present, even empty, as the daemon reads its own
-    let envs: [&[(&str, &str)]; 15] = [
+    let envs: [&[(&str, &str)]; 18] = [
         &[],
         &[("REX_SERVER", "ws://x"), ("REX_SESSION", "s")],
+        &[
+            ("REX_SERVER", "ws://x"),
+            ("REX_BLOCK", "block:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50"),
+        ],
+        &[("REX_BLOCK", "block:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50")],
+        &[("REX_SERVER", ""), ("REX_BLOCK", "")],
         &[("REX_SERVER", "ws://x")],
         &[("REX_SESSION", "s")],
         &[("REX_SERVER", ""), ("REX_SESSION", "s")],
@@ -1156,6 +1162,9 @@ fn default_agrees_with_the_daemons() {
     use config::BuiltinTable::{Herdr, HerdrApp, Tmux, Zellij};
     // the last of each names both: with no tty, `inside` can't prove it
     let want = [
+        Want::None,
+        Want::Rex,
+        Want::Rex,
         Want::None,
         Want::Rex,
         Want::None,

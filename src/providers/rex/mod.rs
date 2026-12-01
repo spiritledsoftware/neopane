@@ -146,23 +146,23 @@ impl RexProvider {
     }
 
     /// Rex's pane provider on `stream`, a new connection to the Rex server,
-    /// for session `session_id`: connecting, then attaching to the session,
-    /// as Rex answers, without blocking. What is asked meanwhile waits.
+    /// for `target` (a session id, or a block id whose session is resolved
+    /// first): connecting, then attaching to the session, as Rex answers,
+    /// without blocking. What is asked meanwhile waits.
     pub(crate) fn connecting(
         stream: std::os::unix::net::UnixStream,
-        session_id: &str,
+        target: session::Target,
     ) -> Result<RexProvider, client::ClientError> {
-        RexProvider::attaching(client::Client::start(stream, NAME)?, session_id)
+        RexProvider::attaching(client::Client::start(stream, NAME)?, target)
     }
 
     /// Rex's pane provider on `client`, a connection to the Rex server,
-    /// attaching to Rex session `session_id`, as `connecting`.
+    /// attaching to `target`, as `connecting`.
     pub(crate) fn attaching(
         client: client::Client,
-        session_id: &str,
+        target: session::Target,
     ) -> Result<RexProvider, client::ClientError> {
-        let mut session = Session::new(client, session_id.to_string(), NAME);
-        session.attach()?;
+        let session = Session::start(client, target, NAME)?;
         Ok(RexProvider::new(session))
     }
 
@@ -591,7 +591,7 @@ impl PaneProvider for RexProvider {
         if self.gone {
             return;
         }
-        if self.session.conn == Conn::Attaching {
+        if matches!(self.session.conn, Conn::Resolving | Conn::Attaching) {
             self.deferred.push((id, ask));
             return;
         }
@@ -640,7 +640,7 @@ impl PaneProvider for RexProvider {
     }
 
     fn context_vars(&self) -> Vec<&str> {
-        vec!["REX_SERVER", "REX_SESSION"]
+        vec!["REX_SERVER"]
     }
 
     fn find_vars(&self) -> Vec<&str> {
@@ -676,6 +676,36 @@ fn rex_direction(dir: Direction) -> session::Direction {
         Direction::Right => session::Direction::Right,
         Direction::Up => session::Direction::Up,
         Direction::Down => session::Direction::Down,
+    }
+}
+
+/// The Rex block or session `env` names: `REX_BLOCK` (a full `block:` id)
+/// first so moved windows resolve to their current Rex session, carrying any
+/// non-empty `REX_SESSION` as a fallback for older Rex servers without
+/// `target.resolve`; else `REX_SESSION` alone if set and not empty.
+pub(crate) fn target_in(env: &[(Vec<u8>, Vec<u8>)]) -> Result<session::Target, String> {
+    let session = crate::attach::env_value(env, "REX_SESSION")
+        .filter(|v| !v.is_empty())
+        .map(|v| String::from_utf8_lossy(v).into_owned());
+    match crate::attach::env_value(env, find::BLOCK_VAR).filter(|v| !v.is_empty()) {
+        Some(block) if block.starts_with(b"block:") && ids::block(block).is_ok() => {
+            Ok(session::Target::Block {
+                block: String::from_utf8_lossy(block).into_owned(),
+                fallback_session: session,
+            })
+        }
+        Some(block) => Err(format!(
+            "{} isn't a block id: {}",
+            find::BLOCK_VAR,
+            String::from_utf8_lossy(block)
+        )),
+        None => match session {
+            Some(session) => Ok(session::Target::Session(session)),
+            None => Err(format!(
+                "neither {} nor REX_SESSION is set",
+                find::BLOCK_VAR
+            )),
+        },
     }
 }
 
