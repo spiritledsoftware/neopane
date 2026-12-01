@@ -16,6 +16,7 @@ use crate::attach::{Transport, attach_command};
 use crate::daemon::event_loop::{Event, Loop};
 use crate::name::NAME;
 use crate::rex::client::{self, Client, Message, ResponseResult};
+use crate::rex::session;
 
 const TOKEN_SIGNAL: usize = 0;
 const TOKEN_SERVER: usize = 1;
@@ -46,8 +47,11 @@ pub fn run(socket_path: impl AsRef<Path>) -> Result<()> {
         return Err(Error::SocketPathNotAbsolute.into());
     }
     let server_url = std::env::var("REX_SERVER").map_err(|_| Error::NoRexServer)?;
-    let session_id = std::env::var("REX_SESSION").map_err(|_| Error::NoRexSession)?;
-    let anchor_id = std::env::var("REX_BLOCK").ok();
+    let session_id = std::env::var("REX_SESSION").ok().filter(|s| !s.is_empty());
+    let anchor_id = std::env::var("REX_BLOCK").ok().filter(|s| !s.is_empty());
+    if session_id.is_none() && anchor_id.is_none() {
+        return Err(Error::NoRexSession.into());
+    }
     let exe = std::env::current_exe()?;
 
     let mut event_loop = Loop::init()?;
@@ -60,7 +64,7 @@ pub fn run(socket_path: impl AsRef<Path>) -> Result<()> {
         &server,
         socket_path,
         &server_url,
-        &session_id,
+        session_id,
         anchor_id.as_deref(),
         &exe,
     );
@@ -73,7 +77,7 @@ fn serve(
     server: &std::os::unix::net::UnixListener,
     socket_path: &Path,
     server_url: &str,
-    session_id: &str,
+    mut session_id: Option<String>,
     anchor_id: Option<&str>,
     exe: &Path,
 ) -> Result<()> {
@@ -85,7 +89,19 @@ fn serve(
 
     let mut host = PaneHost::new(TOKEN_PANES, "debug-rex");
 
-    let attach_id = rex.request("session.attach", Some(&json!({ "session_id": session_id })))?;
+    let (resolve_id, mut attach_id) = match session_id.as_deref() {
+        Some(id) => (
+            None,
+            Some(rex.request("session.attach", Some(&json!({ "session_id": id })))?),
+        ),
+        None => {
+            let block = anchor_id.expect("checked session_id or anchor_id is set");
+            (
+                Some(rex.request("target.resolve", Some(&session::resolve_payload(block)))?),
+                None,
+            )
+        }
+    };
     let mut split_id: Option<u64> = None;
 
     let mut events = [Event::default(); 16];
@@ -116,8 +132,28 @@ fn serve(
                                     ),
                                 }
                                 let failed = matches!(r.result, ResponseResult::Err(_));
-                                if failed && (r.id == attach_id || Some(r.id) == split_id) {
+                                if failed
+                                    && (Some(r.id) == resolve_id
+                                        || Some(r.id) == attach_id
+                                        || Some(r.id) == split_id)
+                                {
                                     return Err(Error::RexRequestFailed.into());
+                                }
+                                if Some(r.id) == resolve_id
+                                    && let ResponseResult::Ok(v) = &r.result
+                                {
+                                    let resolved = match session::resolved_session_id(v) {
+                                        Ok(id) => id.to_string(),
+                                        Err(why) => {
+                                            eprintln!("rex: {why}");
+                                            return Err(Error::RexRequestFailed.into());
+                                        }
+                                    };
+                                    attach_id = Some(rex.request(
+                                        "session.attach",
+                                        Some(&json!({ "session_id": resolved })),
+                                    )?);
+                                    session_id = Some(resolved);
                                 }
                                 // creating made us the owner, which sizes it; let the app size it instead
                                 if Some(r.id) == split_id
@@ -126,7 +162,7 @@ fn serve(
                                     rex.request(
                                         "session.disown_block",
                                         Some(&json!({
-                                            "session_id": session_id,
+                                            "session_id": session_id.as_deref().unwrap_or_default(),
                                             "block_ids": client::get(v, "block_ids")
                                                 .cloned()
                                                 .unwrap_or(Value::Null),
@@ -134,9 +170,12 @@ fn serve(
                                     )?;
                                 }
                                 // the split names the session, so it waits for the attach
-                                if r.id == attach_id {
+                                if Some(r.id) == attach_id {
                                     let mut payload = Map::new();
-                                    payload.insert("session_id".into(), json!(session_id));
+                                    payload.insert(
+                                        "session_id".into(),
+                                        json!(session_id.as_deref().unwrap_or_default()),
+                                    );
                                     // a missing anchor is left out, not sent as null
                                     if let Some(anchor_id) = anchor_id {
                                         payload.insert("anchor_id".into(), json!(anchor_id));

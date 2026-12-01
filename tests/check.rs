@@ -668,6 +668,29 @@ fn fake_rex(home: &Home, revision: i64, child: Option<u32>) -> PathBuf {
                 "server.version" => {
                     serde_json::json!({ "rex_version": "9.9.9", "api_revision": revision })
                 }
+                "target.resolve" => {
+                    let query = v["payload"]["queries"][0].as_str().unwrap_or("");
+                    if query == BLOCK {
+                        serde_json::json!({
+                            "results": [{
+                                "query": query,
+                                "status": "resolved",
+                                "target": {
+                                    "kind": "session",
+                                    "session_id": "session:s",
+                                    "label": "work",
+                                },
+                            }]
+                        })
+                    } else {
+                        serde_json::json!({
+                            "results": [{
+                                "query": query,
+                                "status": "not_found",
+                            }]
+                        })
+                    }
+                }
                 "com.superlogical.terminal.process" => {
                     serde_json::json!({ "child": { "pid": child.unwrap() } })
                 }
@@ -814,6 +837,42 @@ fn rexs_find_proves_the_rex_block_whose_terminal_is_this_one() {
     assert!(written.contains("result  ok\r\n"), "{written}");
     // Rex panes never get a title
     assert!(!written.contains("\x1b]2;"), "{written:?}");
+}
+
+#[test]
+fn rexs_find_proves_a_block_resolved_without_rex_session() {
+    let home = Home::new("rex-block-only");
+    let pty = Pty::open();
+    let leader = pty.leader();
+    let rex = fake_rex(&home, 29, Some(leader.id()));
+    let mut c = home.command(&[]);
+    c.env("REX_SERVER", format!("unix://{}", rex.display()))
+        .env("REX_BLOCK", BLOCK);
+    let (code, written) = pty.run(c, Some(leader));
+    assert_eq!(Some(0), code, "{written}");
+    assert!(
+        written.contains(&format!("chose  \"rex\", built in, by {NAME}.default")),
+        "{written}"
+    );
+    assert!(
+        written.contains(&format!("find  proven: {BLOCK} is this terminal's")),
+        "{written}"
+    );
+    assert!(written.contains("result  ok\r\n"), "{written}");
+}
+
+#[test]
+fn rexs_unresolved_block_without_rex_session_reports_error() {
+    let home = Home::new("rex-block-gone");
+    let pty = Pty::open();
+    let leader = pty.leader();
+    let rex = fake_rex(&home, 29, Some(leader.id()));
+    let mut c = home.command(&[]);
+    c.env("REX_SERVER", format!("unix://{}", rex.display()))
+        .env("REX_BLOCK", "block:01a17fb6-c5b4-7d9c-8e1e-000000000000");
+    let (code, written) = pty.run(c, Some(leader));
+    assert_eq!(Some(1), code, "{written}");
+    assert!(written.contains("not_found"), "{written}");
 }
 
 #[test]

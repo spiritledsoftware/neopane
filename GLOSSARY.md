@@ -295,7 +295,7 @@ A pane Rex floats over a Rex window, outside its tiling. It holds a float group 
 _Avoid_: floating pane (on its own), layer (Rex's API word)
 
 **Rex session**:
-What `REX_SESSION` names: the Rex tabs one Rex server keeps for a session, and the attach context of Rex's pane provider. A terminal in another Rex session is out of its reach.
+The Rex tabs one Rex server keeps for a session (named by `REX_SESSION` on older Rex versions, or resolved from `REX_BLOCK` via `target.resolve`), and the reach of Rex's pane provider. A terminal in another Rex session is out of its reach.
 _Avoid_: session (on its own)
 
 ### herdr's pane provider (the multiplexer)

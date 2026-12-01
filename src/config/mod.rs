@@ -97,9 +97,9 @@ impl Defaulted {
 /// `ZELLIJ` is set and `ZELLIJ_PANE_ID` set and not empty, the Herdr app
 /// when `HC_TERMINAL_ID` and `HC_TERMINAL_SOCKET` are set and not empty
 /// (never by `TERM_PROGRAM`, which its terminals set to `ghostty`), Rex when
-/// `REX_SERVER` and `REX_SESSION` are both set, even if empty. A
-/// multiplexer's panes inherit whatever started its server, so several
-/// may be named.
+/// `REX_SERVER` and either `REX_BLOCK` or `REX_SESSION` are set, even if
+/// empty. A multiplexer's panes inherit whatever started its server, so
+/// several may be named.
 pub fn named(var: impl Fn(&str) -> Option<Vec<u8>>) -> Vec<DefaultName> {
     let mut named = Vec::new();
     if var("TERM_PROGRAM").as_deref() == Some(b"tmux") && var("TMUX").is_some_and(|t| !t.is_empty())
@@ -118,7 +118,7 @@ pub fn named(var: impl Fn(&str) -> Option<Vec<u8>>) -> Vec<DefaultName> {
     if set("HC_TERMINAL_ID") && set("HC_TERMINAL_SOCKET") {
         named.push(DefaultName::Table(BuiltinTable::HerdrApp));
     }
-    if var("REX_SERVER").is_some() && var("REX_SESSION").is_some() {
+    if var("REX_SERVER").is_some() && (var("REX_BLOCK").is_some() || var("REX_SESSION").is_some()) {
         named.push(DefaultName::Rex);
     }
     named
@@ -263,6 +263,24 @@ mod default_tests {
         assert_eq!(
             named(var(&[("REX_SERVER", ""), ("REX_SESSION", "")])),
             [DefaultName::Rex]
+        );
+        assert_eq!(
+            named(var(&[
+                ("REX_SERVER", "unix:///s"),
+                ("REX_BLOCK", "block:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50"),
+            ])),
+            [DefaultName::Rex]
+        );
+        assert_eq!(
+            named(var(&[("REX_SERVER", ""), ("REX_BLOCK", "")])),
+            [DefaultName::Rex]
+        );
+        assert_eq!(
+            named(var(&[(
+                "REX_BLOCK",
+                "block:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50",
+            )])),
+            []
         );
         assert_eq!(named(var(&IN_REX[..1])), []);
         assert_eq!(named(var(&IN_REX[1..])), []);

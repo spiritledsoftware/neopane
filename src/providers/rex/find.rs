@@ -259,12 +259,14 @@ mod tests {
     /// macOS (and on Linux, #133). Skips elsewhere.
     #[test]
     fn live_find_proves_its_own_block() {
-        let var = |name: &str| std::env::var(name).ok();
-        let (Some(url), Some(session), Some(block)) =
-            (var("REX_SERVER"), var("REX_SESSION"), var("REX_BLOCK"))
-        else {
+        let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+        let (Some(url), Some(block)) = (var("REX_SERVER"), var("REX_BLOCK")) else {
             eprintln!("skipping: not in a Rex pane");
             return;
+        };
+        let target = match var("REX_SESSION") {
+            Some(session) => crate::rex::session::Target::Session(session),
+            None => crate::rex::session::Target::Block(block.clone()),
         };
         // stdin, the block's terminal: as a helper hands it over (/dev/tty
         // is a device of its own)
@@ -278,7 +280,7 @@ mod tests {
         let device = crate::daemon::attach_conn::tty_device(Some(&tty), b"");
         assert!(device.is_some());
         let stream = crate::rex::client::connect_to(&url).unwrap();
-        let mut p = RexProvider::connecting(stream, &session).unwrap();
+        let mut p = RexProvider::connecting(stream, target).unwrap();
         let mut ask = find(Some(&block), device);
         if let Ask::Find { pid, .. } = &mut ask {
             *pid = std::process::id();

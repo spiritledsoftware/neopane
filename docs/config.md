@@ -95,8 +95,9 @@ choice, or its own timeout (`timeouts.find`) if that is longer.
 With no config, `find` refusing the built-in default's choice goes only to
 the daemon's log, with no warning: the default guessed from variables that
 may have leaked into a terminal from whatever started it. So does the
-default's choice failing to start, as Rex does when stale `REX_SERVER` or
-`REX_SESSION` name a server that's gone or a session it doesn't have.
+default's choice failing to start, as Rex does when stale `REX_SERVER`,
+`REX_BLOCK` or `REX_SESSION` name a server that's gone or a block or session it
+doesn't have.
 
 `list` and `status` show the result as the pane provider's name (a pair's
 as `T+L`), `(choosing)` while the file runs or `find` hasn't answered, or
@@ -160,7 +161,8 @@ the environment only:
 - the Herdr app: `HC_TERMINAL_ID` and `HC_TERMINAL_SOCKET` are both set and
   not empty. Never `TERM_PROGRAM`: the app's terminals say `ghostty`, as
   plain Ghostty's do.
-- Rex: `REX_SERVER` and `REX_SESSION` are both set, even if empty.
+- Rex: `REX_SERVER` and either `REX_BLOCK` or `REX_SESSION` are set, even if
+  empty.
 
 Naming one, it chooses that one and runs nothing. A multiplexer's panes
 inherit the variables of whatever started its server, though: a tmux started

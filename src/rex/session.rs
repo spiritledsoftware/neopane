@@ -10,11 +10,20 @@ use super::client::{self, Client, ClientError};
 use super::web_socket::Close;
 use crate::log::{log_info, log_warn};
 
+/// How a connection names its Rex session: directly, or through a Rex
+/// block whose session `target.resolve` looks up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Target {
+    Session(String),
+    Block(String),
+}
+
 /// What a request asked for; tags match Rex's methods. A request made for
 /// someone else's purpose carries their number for it, and its answer comes
 /// back to them as `Update::Answered`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Request {
+    Resolve,
     Attach,
     NewSplit(u64),
     NewLayer(u64),
@@ -34,6 +43,7 @@ impl Request {
     /// The variant's name, as logged.
     pub(crate) fn tag_name(&self) -> &'static str {
         match self {
+            Request::Resolve => "resolve",
             Request::Attach => "attach",
             Request::NewSplit(_) => "new_split",
             Request::NewLayer(_) => "new_layer",
@@ -60,6 +70,7 @@ pub(crate) struct Pending {
 /// Nothing is sent once closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Conn {
+    Resolving,
     Attaching,
     Attached,
     Closed,
@@ -174,6 +185,37 @@ impl Session {
             closed: None,
             closed_told: false,
         }
+    }
+
+    /// A session starting from `target`: attaching directly, or resolving a
+    /// block's session first.
+    pub(crate) fn start(
+        client: Client,
+        target: Target,
+        client_name: &str,
+    ) -> Result<Session, ClientError> {
+        match target {
+            Target::Session(id) => {
+                let mut session = Session::new(client, id, client_name);
+                session.attach()?;
+                Ok(session)
+            }
+            Target::Block(block) => {
+                let mut session = Session::new(client, String::new(), client_name);
+                session.conn = Conn::Resolving;
+                session.resolve(&block)?;
+                Ok(session)
+            }
+        }
+    }
+
+    /// Asks Rex which session holds `block_id`, so we can attach to it.
+    pub(crate) fn resolve(&mut self, block_id: &str) -> Result<(), ClientError> {
+        self.request(
+            Request::Resolve,
+            "target.resolve",
+            resolve_payload(block_id),
+        )
     }
 
     /// Joins our Rex session, so we hear its events and can split it.
@@ -434,6 +476,7 @@ impl Session {
             self.log_request_error(req, e);
         }
         match req {
+            Request::Resolve => self.on_resolve_result(&res.result),
             Request::View => self.on_view_result(&res.result),
             Request::Attach => self.on_attach_result(&res.result),
             _ => Ok(Some(Update::Answered {
@@ -476,6 +519,33 @@ impl Session {
     /// Whether a request for `req` is in flight.
     pub(crate) fn asking(&self, req: impl Fn(Request) -> bool) -> bool {
         self.pending_requests.iter().any(|p| req(p.req))
+    }
+
+    /// Resolved `REX_BLOCK` to its session: now attach. Otherwise Rex is
+    /// closed.
+    fn on_resolve_result(
+        &mut self,
+        result: &client::ResponseResult,
+    ) -> Result<Option<Update>, ClientError> {
+        match result {
+            client::ResponseResult::Ok(ok) => match resolved_session_id(ok) {
+                Ok(session_id) => {
+                    self.session_id = session_id.to_string();
+                    self.conn = Conn::Attaching;
+                    self.attach()?;
+                }
+                Err(why) => {
+                    self.closed.get_or_insert(why);
+                    self.conn = Conn::Closed;
+                }
+            },
+            client::ResponseResult::Err(e) => {
+                let why = format!("Rex refused target.resolve: {}: {}", e.code, e.message);
+                self.closed.get_or_insert(why);
+                self.conn = Conn::Closed;
+            }
+        }
+        Ok(None)
     }
 
     /// Attached: the answer's view is the first, or one is fetched. Refused,
@@ -568,6 +638,29 @@ impl Session {
             req.tag_name()
         );
     }
+}
+
+/// The `target.resolve` payload asking which session holds `block_id`.
+pub(crate) fn resolve_payload(block_id: &str) -> Value {
+    json!({ "kinds": ["session"], "queries": [block_id] })
+}
+
+/// The session id from a `target.resolve` response for a block query, or
+/// why none was resolved.
+pub(crate) fn resolved_session_id(ok: &Value) -> Result<&str, String> {
+    let Some(first) = client::get(ok, "results")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+    else {
+        return Err("Rex target.resolve answer has no results".into());
+    };
+    let status = client::get_str(first, "status").unwrap_or("unknown");
+    if status != "resolved" {
+        return Err(format!("Rex found no session for REX_BLOCK ({status})"));
+    }
+    client::get_str(client::get(first, "target"), "session_id")
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Rex target.resolve answer has no session_id".into())
 }
 
 /// The block a split or layer made.
