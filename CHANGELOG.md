@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.4](https://github.com/spiritledsoftware/neopane/compare/v0.2.3...v0.2.4) (2026-12-01)
+
+
+### Bug Fixes
+
+* **rex:** resolve Rex session from REX_BLOCK when REX_SESSION is unset ([#255](https://github.com/spiritledsoftware/neopane/issues/255)) ([db4f19c](https://github.com/spiritledsoftware/neopane/commit/db4f19c4615b52f96ecfb26eaf17c58ea0067f56))
+
 ## [0.2.3](https://github.com/spiritledsoftware/neopane/compare/v0.2.2...v0.2.3) (2026-11-25)
 
 
