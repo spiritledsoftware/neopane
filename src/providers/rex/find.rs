@@ -264,10 +264,10 @@ mod tests {
             eprintln!("skipping: not in a Rex pane");
             return;
         };
-        let target = match var("REX_SESSION") {
-            Some(session) => crate::rex::session::Target::Session(session),
-            None => crate::rex::session::Target::Block(block.clone()),
-        };
+        let env: Vec<(Vec<u8>, Vec<u8>)> = std::env::vars_os()
+            .map(|(k, v)| (k.into_encoded_bytes(), v.into_encoded_bytes()))
+            .collect();
+        let target = crate::providers::rex::target_in(&env).unwrap();
         // stdin, the block's terminal: as a helper hands it over (/dev/tty
         // is a device of its own)
         use std::os::fd::AsFd;

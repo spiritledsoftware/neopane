@@ -852,7 +852,14 @@ fn a_find_asked_while_resolving_waits_for_resolve_then_attach() {
     use crate::rex::client::tests::{answer_hello, answer_upgrade};
     let block = "block:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50";
     let (ours, mut theirs) = UnixStream::pair().unwrap();
-    let mut p = RexProvider::connecting(ours, session::Target::Block(block.into())).unwrap();
+    let mut p = RexProvider::connecting(
+        ours,
+        session::Target::Block {
+            block: block.into(),
+            fallback_session: None,
+        },
+    )
+    .unwrap();
     p.ask(AskId(9), find_block(block));
     p.on_ready(0);
     assert!(events(&mut p).is_empty());
@@ -939,7 +946,14 @@ fn a_block_with_no_session_is_gone() {
     use crate::rex::client::tests::{answer_hello, answer_upgrade};
     let block = "block:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50";
     let (ours, mut theirs) = UnixStream::pair().unwrap();
-    let mut p = RexProvider::connecting(ours, session::Target::Block(block.into())).unwrap();
+    let mut p = RexProvider::connecting(
+        ours,
+        session::Target::Block {
+            block: block.into(),
+            fallback_session: None,
+        },
+    )
+    .unwrap();
     p.ask(AskId(9), find_block(block));
     answer_upgrade(&mut theirs);
     p.on_ready(0);
@@ -964,7 +978,14 @@ fn a_refused_target_resolve_is_gone() {
     use crate::rex::client::tests::{answer_hello, answer_upgrade};
     let block = "block:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50";
     let (ours, mut theirs) = UnixStream::pair().unwrap();
-    let mut p = RexProvider::connecting(ours, session::Target::Block(block.into())).unwrap();
+    let mut p = RexProvider::connecting(
+        ours,
+        session::Target::Block {
+            block: block.into(),
+            fallback_session: None,
+        },
+    )
+    .unwrap();
     answer_upgrade(&mut theirs);
     p.on_ready(0);
     answer_hello(&mut theirs);
@@ -979,7 +1000,58 @@ fn a_refused_target_resolve_is_gone() {
 }
 
 #[test]
-fn target_in_picks_session_else_valid_block() {
+fn a_refused_target_resolve_falls_back_to_rex_session_on_older_servers() {
+    use crate::rex::client::tests::{answer_hello, answer_upgrade};
+    let block = "block:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50";
+    let (ours, mut theirs) = UnixStream::pair().unwrap();
+    let mut p = RexProvider::connecting(
+        ours,
+        session::Target::Block {
+            block: block.into(),
+            fallback_session: Some("session:old".into()),
+        },
+    )
+    .unwrap();
+    p.ask(AskId(9), find_block(block));
+    answer_upgrade(&mut theirs);
+    p.on_ready(0);
+    answer_hello(&mut theirs);
+    p.on_ready(0);
+    read_request(&mut theirs);
+    // older Rex server without target.resolve falls back to REX_SESSION
+    refuse(&mut p, &mut theirs, 1, "method_not_found");
+    assert!(events(&mut p).is_empty());
+    let attach = read_request(&mut theirs);
+    assert_eq!(
+        ("session.attach", json!({ "session_id": "session:old" })),
+        (
+            attach["method"].as_str().unwrap(),
+            attach["payload"].clone()
+        )
+    );
+    let view = json!({ "revision": 1, "active_window_id": "window:w", "windows": [] });
+    reply(
+        &mut p,
+        &mut theirs,
+        2,
+        json!({ "client_id": "client:c", "view": view }),
+    );
+    assert!(matches!(&events(&mut p)[..], [ProviderEvent::Layout(_)]));
+    let process = read_request(&mut theirs);
+    assert_eq!(
+        (
+            "com.superlogical.terminal.process",
+            json!({ "session_id": "session:old", "block_id": block })
+        ),
+        (
+            process["method"].as_str().unwrap(),
+            process["payload"].clone()
+        )
+    );
+}
+
+#[test]
+fn target_in_prefers_valid_block_with_session_fallback() {
     let block = "block:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50";
     let env = |pairs: &[(&str, &str)]| -> Vec<(Vec<u8>, Vec<u8>)> {
         pairs
@@ -988,16 +1060,29 @@ fn target_in_picks_session_else_valid_block() {
             .collect()
     };
     assert_eq!(
-        Ok(session::Target::Session("session:s".into())),
+        Ok(session::Target::Block {
+            block: block.into(),
+            fallback_session: Some("session:s".into()),
+        }),
         target_in(&env(&[("REX_SESSION", "session:s"), ("REX_BLOCK", block)]))
     );
     assert_eq!(
-        Ok(session::Target::Block(block.into())),
+        Ok(session::Target::Block {
+            block: block.into(),
+            fallback_session: None,
+        }),
         target_in(&env(&[("REX_BLOCK", block)]))
     );
     assert_eq!(
-        Ok(session::Target::Block(block.into())),
+        Ok(session::Target::Block {
+            block: block.into(),
+            fallback_session: None,
+        }),
         target_in(&env(&[("REX_SESSION", ""), ("REX_BLOCK", block)]))
+    );
+    assert_eq!(
+        Ok(session::Target::Session("session:s".into())),
+        target_in(&env(&[("REX_SESSION", "session:s")]))
     );
     // a label like "work" must not be passed to target.resolve as a block id
     assert!(target_in(&env(&[("REX_BLOCK", "work")])).is_err());

@@ -255,7 +255,7 @@ Where an attach comes from, as its environment shows: the terminal app, tmux ser
 _Avoid_: session (Rex's, tmux's), environment (the variables, not where they point)
 
 **Context variable**:
-A variable a pane provider names as saying which attach context a terminal is in, such as `REX_SESSION`. A self-attached terminal whose value differs from the choosing attach's is in another context, so out of reach.
+A variable a pane provider names as saying which attach context a terminal is in, such as `REX_SERVER` or `TMUX`. A self-attached terminal whose value differs from the choosing attach's is in another context, so out of reach.
 _Avoid_: match variable, marker
 
 **Choosing attach**:
@@ -295,7 +295,7 @@ A pane Rex floats over a Rex window, outside its tiling. It holds a float group 
 _Avoid_: floating pane (on its own), layer (Rex's API word)
 
 **Rex session**:
-The Rex tabs one Rex server keeps for a session (named by `REX_SESSION` on older Rex versions, or resolved from `REX_BLOCK` via `target.resolve`), and the reach of Rex's pane provider. A terminal in another Rex session is out of its reach.
+The Rex tabs one Rex server keeps for a session (resolved from `REX_BLOCK`, or named by `REX_SESSION` on older Rex versions), and the attach context of Rex's pane provider. A terminal in another Rex session is out of its reach.
 _Avoid_: session (on its own)
 
 ### herdr's pane provider (the multiplexer)

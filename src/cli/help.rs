@@ -38,7 +38,7 @@ pub fn help() -> String {
         ),
         (
             "REX_SESSION".to_string(),
-            "overrides the Rex session (set by older Rex versions)",
+            "fallback Rex session for older Rex versions",
         ),
     ];
     let width = env.iter().map(|(name, _)| name.len()).max().unwrap_or(0) + 2;

@@ -47,11 +47,17 @@ pub fn run(socket_path: impl AsRef<Path>) -> Result<()> {
         return Err(Error::SocketPathNotAbsolute.into());
     }
     let server_url = std::env::var("REX_SERVER").map_err(|_| Error::NoRexServer)?;
-    let session_id = std::env::var("REX_SESSION").ok().filter(|s| !s.is_empty());
-    let anchor_id = std::env::var("REX_BLOCK").ok().filter(|s| !s.is_empty());
-    if session_id.is_none() && anchor_id.is_none() {
-        return Err(Error::NoRexSession.into());
-    }
+    let env: Vec<(Vec<u8>, Vec<u8>)> = std::env::vars_os()
+        .map(|(k, v)| (k.into_encoded_bytes(), v.into_encoded_bytes()))
+        .collect();
+    let target = crate::providers::rex::target_in(&env).map_err(|why| {
+        eprintln!("debug-rex: {why}");
+        Error::NoRexSession
+    })?;
+    let anchor_id = match &target {
+        session::Target::Block { block, .. } => Some(block.clone()),
+        session::Target::Session(_) => None,
+    };
     let exe = std::env::current_exe()?;
 
     let mut event_loop = Loop::init()?;
@@ -64,7 +70,7 @@ pub fn run(socket_path: impl AsRef<Path>) -> Result<()> {
         &server,
         socket_path,
         &server_url,
-        session_id,
+        target,
         anchor_id.as_deref(),
         &exe,
     );
@@ -77,7 +83,7 @@ fn serve(
     server: &std::os::unix::net::UnixListener,
     socket_path: &Path,
     server_url: &str,
-    mut session_id: Option<String>,
+    target: session::Target,
     anchor_id: Option<&str>,
     exe: &Path,
 ) -> Result<()> {
@@ -89,17 +95,17 @@ fn serve(
 
     let mut host = PaneHost::new(TOKEN_PANES, "debug-rex");
 
-    let (resolve_id, mut attach_id) = match session_id.as_deref() {
-        Some(id) => (
-            None,
-            Some(rex.request("session.attach", Some(&json!({ "session_id": id })))?),
-        ),
-        None => {
-            let block = anchor_id.expect("checked session_id or anchor_id is set");
-            (
-                Some(rex.request("target.resolve", Some(&session::resolve_payload(block)))?),
-                None,
-            )
+    let (resolve_id, mut fallback_session, mut session_id, mut attach_id) = match target {
+        session::Target::Session(id) => {
+            let aid = rex.request("session.attach", Some(&json!({ "session_id": id })))?;
+            (None, None, Some(id), Some(aid))
+        }
+        session::Target::Block {
+            block,
+            fallback_session,
+        } => {
+            let rid = rex.request("target.resolve", Some(&session::resolve_payload(&block)))?;
+            (Some(rid), fallback_session, None, None)
         }
     };
     let mut split_id: Option<u64> = None;
@@ -131,21 +137,24 @@ fn serve(
                                         r.id, err.code, err.status, err.message
                                     ),
                                 }
-                                let failed = matches!(r.result, ResponseResult::Err(_));
-                                if failed
-                                    && (Some(r.id) == resolve_id
-                                        || Some(r.id) == attach_id
-                                        || Some(r.id) == split_id)
-                                {
-                                    return Err(Error::RexRequestFailed.into());
-                                }
-                                if Some(r.id) == resolve_id
-                                    && let ResponseResult::Ok(v) = &r.result
-                                {
-                                    let resolved = match session::resolved_session_id(v) {
-                                        Ok(id) => id.to_string(),
-                                        Err(why) => {
-                                            eprintln!("rex: {why}");
+                                if Some(r.id) == resolve_id {
+                                    let resolved = match &r.result {
+                                        ResponseResult::Ok(v) => {
+                                            match session::resolved_session_id(v) {
+                                                Ok(id) => id.to_string(),
+                                                Err(why) => {
+                                                    eprintln!("rex: {why}");
+                                                    return Err(Error::RexRequestFailed.into());
+                                                }
+                                            }
+                                        }
+                                        ResponseResult::Err(e) if e.code == "method_not_found" => {
+                                            match fallback_session.take() {
+                                                Some(id) => id,
+                                                None => return Err(Error::RexRequestFailed.into()),
+                                            }
+                                        }
+                                        ResponseResult::Err(_) => {
                                             return Err(Error::RexRequestFailed.into());
                                         }
                                     };
@@ -154,6 +163,10 @@ fn serve(
                                         Some(&json!({ "session_id": resolved })),
                                     )?);
                                     session_id = Some(resolved);
+                                }
+                                let failed = matches!(r.result, ResponseResult::Err(_));
+                                if failed && (Some(r.id) == attach_id || Some(r.id) == split_id) {
+                                    return Err(Error::RexRequestFailed.into());
                                 }
                                 // creating made us the owner, which sizes it; let the app size it instead
                                 if Some(r.id) == split_id

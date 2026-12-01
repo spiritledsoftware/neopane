@@ -679,27 +679,33 @@ fn rex_direction(dir: Direction) -> session::Direction {
     }
 }
 
-/// The Rex session or block `env` names: `REX_SESSION` if set and not
-/// empty, else `REX_BLOCK` if set and a full `block:` id.
+/// The Rex block or session `env` names: `REX_BLOCK` (a full `block:` id)
+/// first so moved windows resolve to their current Rex session, carrying any
+/// non-empty `REX_SESSION` as a fallback for older Rex servers without
+/// `target.resolve`; else `REX_SESSION` alone if set and not empty.
 pub(crate) fn target_in(env: &[(Vec<u8>, Vec<u8>)]) -> Result<session::Target, String> {
-    if let Some(session) = crate::attach::env_value(env, "REX_SESSION").filter(|v| !v.is_empty()) {
-        return Ok(session::Target::Session(
-            String::from_utf8_lossy(session).into_owned(),
-        ));
-    }
+    let session = crate::attach::env_value(env, "REX_SESSION")
+        .filter(|v| !v.is_empty())
+        .map(|v| String::from_utf8_lossy(v).into_owned());
     match crate::attach::env_value(env, find::BLOCK_VAR).filter(|v| !v.is_empty()) {
-        Some(block) if block.starts_with(b"block:") && ids::block(block).is_ok() => Ok(
-            session::Target::Block(String::from_utf8_lossy(block).into_owned()),
-        ),
+        Some(block) if block.starts_with(b"block:") && ids::block(block).is_ok() => {
+            Ok(session::Target::Block {
+                block: String::from_utf8_lossy(block).into_owned(),
+                fallback_session: session,
+            })
+        }
         Some(block) => Err(format!(
             "{} isn't a block id: {}",
             find::BLOCK_VAR,
             String::from_utf8_lossy(block)
         )),
-        None => Err(format!(
-            "neither REX_SESSION nor {} is set",
-            find::BLOCK_VAR
-        )),
+        None => match session {
+            Some(session) => Ok(session::Target::Session(session)),
+            None => Err(format!(
+                "neither {} nor REX_SESSION is set",
+                find::BLOCK_VAR
+            )),
+        },
     }
 }
 

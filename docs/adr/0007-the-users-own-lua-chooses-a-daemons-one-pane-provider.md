@@ -1,5 +1,12 @@
 # The user's own Lua chooses a daemon's one pane provider, which may pair a terminal provider with a layout provider
 
+Amended: `<name>.default` names Rex by `REX_SERVER` and either `REX_BLOCK` or
+`REX_SESSION`, since Rex `0.1.0-preview.26` stopped setting `REX_SESSION`.
+Rex's pane provider resolves `REX_BLOCK` to its Rex session with
+`target.resolve` before `session.attach` (falling back to `REX_SESSION` on
+older servers without `target.resolve`), and keeps only `REX_SERVER` in
+`context_vars` while `find` checks Rex session membership.
+
 Amended by SPI-1135, amending #93 decisions 27 and 29: `<name>.default`
 reads only the environment while it names one built-in. When it names
 several, it asks each multiplexer's `inside` in order and takes the first

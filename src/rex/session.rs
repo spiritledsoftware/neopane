@@ -11,11 +11,15 @@ use super::web_socket::Close;
 use crate::log::{log_info, log_warn};
 
 /// How a connection names its Rex session: directly, or through a Rex
-/// block whose session `target.resolve` looks up.
+/// block whose session `target.resolve` looks up (with an optional
+/// `REX_SESSION` fallback for older servers without `target.resolve`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Target {
     Session(String),
-    Block(String),
+    Block {
+        block: String,
+        fallback_session: Option<String>,
+    },
 }
 
 /// What a request asked for; tags match Rex's methods. A request made for
@@ -104,6 +108,8 @@ pub(crate) struct Session {
     /// `client.fd()`.)
     pub client: Client,
     pub session_id: String,
+    /// Fallback session id if `target.resolve` returns `method_not_found`.
+    fallback_session: Option<String>,
     /// Who we are to Rex, as our log lines say.
     pub client_name: String,
 
@@ -178,6 +184,7 @@ impl Session {
         Session {
             client,
             session_id,
+            fallback_session: None,
             client_name: client_name.to_string(),
             pending_requests: Vec::new(),
             conn: Conn::Attaching,
@@ -200,9 +207,13 @@ impl Session {
                 session.attach()?;
                 Ok(session)
             }
-            Target::Block(block) => {
+            Target::Block {
+                block,
+                fallback_session,
+            } => {
                 let mut session = Session::new(client, String::new(), client_name);
                 session.conn = Conn::Resolving;
+                session.fallback_session = fallback_session;
                 session.resolve(&block)?;
                 Ok(session)
             }
@@ -521,8 +532,15 @@ impl Session {
         self.pending_requests.iter().any(|p| req(p.req))
     }
 
-    /// Resolved `REX_BLOCK` to its session: now attach. Otherwise Rex is
-    /// closed.
+    /// Marks the session closed with `why` (keeping the first reason).
+    fn fail(&mut self, why: String) {
+        self.closed.get_or_insert(why);
+        self.conn = Conn::Closed;
+    }
+
+    /// Resolved `REX_BLOCK` to its session: now attach. On an older server
+    /// without `target.resolve`, fall back to `REX_SESSION` if available;
+    /// otherwise Rex is closed.
     fn on_resolve_result(
         &mut self,
         result: &client::ResponseResult,
@@ -534,15 +552,25 @@ impl Session {
                     self.conn = Conn::Attaching;
                     self.attach()?;
                 }
-                Err(why) => {
-                    self.closed.get_or_insert(why);
-                    self.conn = Conn::Closed;
-                }
+                Err(why) => self.fail(why),
             },
+            client::ResponseResult::Err(e) if e.code == "method_not_found" => {
+                if let Some(fallback) = self.fallback_session.take() {
+                    self.session_id = fallback;
+                    self.conn = Conn::Attaching;
+                    self.attach()?;
+                } else {
+                    self.fail(format!(
+                        "Rex refused target.resolve: {}: {}",
+                        e.code, e.message
+                    ));
+                }
+            }
             client::ResponseResult::Err(e) => {
-                let why = format!("Rex refused target.resolve: {}: {}", e.code, e.message);
-                self.closed.get_or_insert(why);
-                self.conn = Conn::Closed;
+                self.fail(format!(
+                    "Rex refused target.resolve: {}: {}",
+                    e.code, e.message
+                ));
             }
         }
         Ok(None)
@@ -563,9 +591,10 @@ impl Session {
                 self.fetch_view()?;
             }
             client::ResponseResult::Err(e) => {
-                let why = format!("Rex refused session.attach: {}: {}", e.code, e.message);
-                self.closed.get_or_insert(why);
-                self.conn = Conn::Closed;
+                self.fail(format!(
+                    "Rex refused session.attach: {}: {}",
+                    e.code, e.message
+                ));
             }
         }
         Ok(None)

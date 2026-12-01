@@ -203,8 +203,9 @@ impl DefaultRun {
     }
 }
 
-/// Starts connecting to the Rex server and session (or block) `env` names.
-/// One that can't be reached, as when the variables are stale, means none.
+/// Starts connecting to the Rex server and Rex session (or Rex block) `env`
+/// names. One that can't be reached, as when the variables are stale, means
+/// none.
 fn start_rex(env: &Env, connect: &mut Connect, since: Instant) -> Chosen {
     let server =
         String::from_utf8_lossy(env_value(env, "REX_SERVER").unwrap_or_default()).into_owned();
