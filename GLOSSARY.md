@@ -255,7 +255,7 @@ Where an attach comes from, as its environment shows: the terminal app, tmux ser
 _Avoid_: session (Rex's, tmux's), environment (the variables, not where they point)
 
 **Context variable**:
-A variable a pane provider names as saying which attach context a terminal is in, such as `REX_SERVER` or `TMUX`. A self-attached terminal whose value differs from the choosing attach's is in another context, so out of reach.
+A variable a pane provider names as saying which attach context a terminal is in, such as `REX_SERVER` or `HERDR_SOCKET_PATH`. A self-attached terminal whose value differs from the choosing attach's is in another context, so out of reach.
 _Avoid_: match variable, marker
 
 **Choosing attach**:

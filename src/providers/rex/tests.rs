@@ -845,8 +845,9 @@ fn a_refused_session_attach_is_gone() {
     );
 }
 
-// Connecting by REX_BLOCK (without REX_SESSION) resolves the block's
-// session via target.resolve before attaching; asks wait until attached.
+// Connecting by REX_BLOCK resolves the block's current Rex session via
+// target.resolve (overriding any stale REX_SESSION fallback) before attaching;
+// asks wait until attached.
 #[test]
 fn a_find_asked_while_resolving_waits_for_resolve_then_attach() {
     use crate::rex::client::tests::{answer_hello, answer_upgrade};
@@ -856,10 +857,11 @@ fn a_find_asked_while_resolving_waits_for_resolve_then_attach() {
         ours,
         session::Target::Block {
             block: block.into(),
-            fallback_session: None,
+            fallback_session: Some("session:stale".into()),
         },
     )
     .unwrap();
+    assert_eq!(vec!["REX_SERVER"], p.context_vars());
     p.ask(AskId(9), find_block(block));
     p.on_ready(0);
     assert!(events(&mut p).is_empty());

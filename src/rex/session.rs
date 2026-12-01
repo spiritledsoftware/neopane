@@ -538,7 +538,14 @@ impl Session {
         self.conn = Conn::Closed;
     }
 
-    /// Resolved `REX_BLOCK` to its session: now attach. On an older server
+    /// Transitions from resolving to attaching to `session_id`.
+    fn attach_to(&mut self, session_id: String) -> Result<(), ClientError> {
+        self.session_id = session_id;
+        self.conn = Conn::Attaching;
+        self.attach()
+    }
+
+    /// Resolved `REX_BLOCK` to its Rex session: now attach. On an older server
     /// without `target.resolve`, fall back to `REX_SESSION` if available;
     /// otherwise Rex is closed.
     fn on_resolve_result(
@@ -547,30 +554,20 @@ impl Session {
     ) -> Result<Option<Update>, ClientError> {
         match result {
             client::ResponseResult::Ok(ok) => match resolved_session_id(ok) {
-                Ok(session_id) => {
-                    self.session_id = session_id.to_string();
-                    self.conn = Conn::Attaching;
-                    self.attach()?;
-                }
+                Ok(session_id) => self.attach_to(session_id.to_string())?,
                 Err(why) => self.fail(why),
             },
-            client::ResponseResult::Err(e) if e.code == "method_not_found" => {
-                if let Some(fallback) = self.fallback_session.take() {
-                    self.session_id = fallback;
-                    self.conn = Conn::Attaching;
-                    self.attach()?;
+            client::ResponseResult::Err(e) => {
+                if e.code == "method_not_found"
+                    && let Some(fallback) = self.fallback_session.take()
+                {
+                    self.attach_to(fallback)?;
                 } else {
                     self.fail(format!(
                         "Rex refused target.resolve: {}: {}",
                         e.code, e.message
                     ));
                 }
-            }
-            client::ResponseResult::Err(e) => {
-                self.fail(format!(
-                    "Rex refused target.resolve: {}: {}",
-                    e.code, e.message
-                ));
             }
         }
         Ok(None)
