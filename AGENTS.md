@@ -25,7 +25,7 @@ Every user-visible name comes from `NAME` in `src/name.rs` (ADR 0005): Neovim va
 
 ## Pull requests and releases
 
-A PR's title is a Conventional Commit (`feat: …`, `fix(tmux): …`, `docs: …`; `feat!:` for a breaking change), and its body ends with `Fixes SPI-123` when it closes an issue. The squash merge makes them the commit on `main`, which release-please reads: `feat` and `fix` decide the next version and get a line in `CHANGELOG.md`. The `PR title` check fails any other title. Never edit the version in `Cargo.toml`, `CHANGELOG.md` or `.release-please-manifest.json` by hand: merging release-please's release PR does, and its release runs `.github/workflows/release.yml` (CONTRIBUTING.md, Releases).
+A PR's title is a Conventional Commit (`feat: …`, `fix(tmux): …`, `docs: …`; `feat!:` for a breaking change), and its body ends with `Fixes #123` when it closes an issue. The squash merge makes them the commit on `main`, which release-please reads: `feat` and `fix` decide the next version and get a line in `CHANGELOG.md`. The `PR title` check fails any other title. Never edit the version in `Cargo.toml`, `CHANGELOG.md` or `.release-please-manifest.json` by hand: merging release-please's release PR does, and its release runs `.github/workflows/release.yml` (CONTRIBUTING.md, Releases).
 
 ## Running it live
 
@@ -45,11 +45,11 @@ Install with `just install`. On macOS, a binary overwritten in place is killed a
 
 ### Issue tracker
 
-Issues live in Linear (team SPI, project `195685cc-087f-4ec9-9bc8-0a0606dd056d`, named by its id since its name may change); GitHub Issues on `spiritledsoftware/neopane` are the public intake and sync one-way into it. Reach Linear through Executor's Linear app, falling back to the `linear` CLI. See `docs/agents/issue-tracker.md`.
+Issues live in GitHub Issues on `spiritledsoftware/neopane`, reached through the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-The five default labels, as labels of the Linear team SPI: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 

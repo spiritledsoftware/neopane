@@ -1,100 +1,53 @@
-# Issue tracker: Linear
+# Issue tracker: GitHub
 
-Issues and specs for this repo live in **Linear**: workspace `spiritledsoftware`, team **SPI** (Spirit-Led Software), and this repo's **project**, whose id is `195685cc-087f-4ec9-9bc8-0a0606dd056d`. Name the project by that id everywhere, never by its name, which may change. The team also holds other repos' projects, so create every issue for this repo in that project, and scope every read to it.
-
-**GitHub Issues are the public intake.** Outside users open issues on `spiritledsoftware/neopane`: named `ian-pascoe/neorex` until SPI-673 renamed it, then `ian-pascoe/neopane` until it moved to the `spiritledsoftware` organization (not the original `alexrlocke/neorex`, a separate project). A one-way sync (GitHub → Linear) copies each new one into team SPI, carrying its GitHub URL as an attachment. Comments in its synced thread sync both ways (**Comment on an issue**), and closing it in Linear closes it on GitHub. The sync puts the copy in no project; the workflow `linear project` (`.github/workflows/linear-project.yml`, `scripts/linear-project.sh`) moves it into the project once it appears. Dispatch that workflow with an issue number to retry one whose run failed (`gh workflow run linear-project.yml -f issue=<n>`). It reads the repository secret `LINEAR_API_KEY`, a Linear API key that may edit SPI's issues (1Password `op://Agents/Linear GitHub/credential`; set it with `gh secret set LINEAR_API_KEY`). Work every issue in Linear and refer to it by its Linear identifier (`SPI-123`). A GitHub number (`#95`) resolves to the Linear issue that carries its URL (**Read an issue** below).
-
-## How to reach Linear
-
-1. **Executor (default).** Executor's Linear app, through its MCP tools `call` / `execute`, under `tools.linear.*` with account `acc_0c3d8286-c8a7-491e-ae0c-e433e1367c79`.
-   - Every tool takes `{ accountId, input: { arguments: { … }, select: "<GraphQL selection>" } }`.
-   - Issue ids accept identifiers (`SPI-123`).
-   - A call may pause for the user's approval. Show the request and resume it; never repeat the call.
-2. **The `linear` CLI (fallback)**, `@schpet/linear-cli`, installed globally through mise and signed in with `linear auth login`. Use it when:
-   - Executor's tools aren't available in the session;
-   - its Linear app fails;
-   - the user declines an approval.
-
-   With the CLI:
-   - Pass `--team SPI` to every query (no repo default is configured).
-   - Pass `--no-input` to writes.
-   - Pass markdown through `--description-file` / `--body-file`.
-   - Use `linear api` (GraphQL on stdin) for anything without a dedicated command.
-
-Both reach the same API, so the GraphQL selections below work in either.
-
-| Thing               | Value                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Team `SPI`          | `86ad747a-262a-4ab8-a716-3a7b3cd5a6af`                                                                                                                                                                                                                                                                                                                                                                                      |
-| Project             | `195685cc-087f-4ec9-9bc8-0a0606dd056d`                                                                                                                                                                                                                                                                                                                                                                                      |
-| States (name: type) | Backlog: backlog `0b2345bf-8a16-4fd5-8150-ab08e0d74a26` · Todo: unstarted `ad8f9e8b-f89d-4623-8571-68607c315057` · Blocked: unstarted `e417759b-5003-44fd-bfdd-fc6159afb145` · In Progress: started `a52ed858-c23e-4098-8fd1-a313fb0f2204` · In Review: started `62d08185-be69-4fe5-873a-1710a52fb9aa` · Done: completed `d8e326e4-cff3-4cca-a760-5b19efccf264` · Canceled: canceled `9bff72eb-c2dc-4f1a-a6a5-c7522d98fc15` |
-
-Label ids are in `docs/agents/triage-labels.md`. For any other label: `tools.linear.query_issueLabels` with `filter: { name: { eq: "<name>" }, team: { key: { eq: "SPI" } } }`, or `linear label list --team SPI --json`.
+Issues and specs for this repo live as GitHub issues on `spiritledsoftware/neopane`. Use the `gh` CLI for all operations.
 
 ## Conventions
 
-- **Create an issue**:
-  - Executor: `tools.linear.mutation_issueCreate`, `arguments: { input: { teamId, projectId, title, description, labelIds?, parentId? } }`, `select: "identifier url"`.
-  - CLI: `linear issue create --team SPI --project 195685cc-087f-4ec9-9bc8-0a0606dd056d --title "…" --description-file body.md [--label <name>] [--parent SPI-1] --no-input`.
-- **Read an issue**:
-  - Executor: `tools.linear.query_issue`, `arguments: { id: "SPI-123" }`, `select: "identifier title description url state { name type } labels { nodes { name } } assignee { name } parent { identifier } children { nodes { identifier title state { type } } } comments { nodes { body createdAt user { name } } } attachments { nodes { url } }"`.
-  - CLI: `linear issue view SPI-123 --json`.
-  - From a GitHub number: Executor `tools.linear.query_attachmentsForURL`, `arguments: { url: "https://github.com/spiritledsoftware/neopane/issues/<n>" }`; issues synced before the move keep `https://github.com/ian-pascoe/neopane/issues/<n>`, and those before the rename `https://github.com/ian-pascoe/neorex/issues/<n>`, so try those too, `select: "nodes { sourceType issue { identifier } }"`; take the node whose `sourceType` is `github` (the sync's; another issue may link the same URL by hand). The CLI uses the same query through `linear api`.
-- **List issues**:
-  - Executor: `tools.linear.query_issues`, `arguments: { first: 100, filter: { project: { id: { eq: "195685cc-087f-4ec9-9bc8-0a0606dd056d" } }, state: { type: { nin: ["completed", "canceled"] } }, labels: { name: { eq: "<label>" } } } }`, `select: "nodes { identifier title state { name } labels { nodes { name } } assignee { name } }"`.
-  - CLI: `linear issue query --team SPI --project 195685cc-087f-4ec9-9bc8-0a0606dd056d [--label <name>] [--state backlog --state unstarted --state started] --json`.
-- **Make an issue a sub-issue of a parent**:
-  - Executor: `parentId: "SPI-1"` at creation, or `tools.linear.mutation_issueUpdate` with `arguments: { id, input: { parentId } }`.
-  - CLI: `--parent SPI-1` on `issue create` / `issue update`.
-- **Blocking**: Linear's `blocks` relation, from the blocker to the blocked issue.
-  - Executor: `tools.linear.mutation_issueRelationCreate`, `arguments: { input: { type: "blocks", issueId: "<blocker>", relatedIssueId: "<blocked>" } }`.
-  - CLI: `linear issue relation add <blocked> blocked-by <blocker>`.
-  - An issue's blockers are the `blocks` entries in its `inverseRelations { nodes { type issue { identifier state { type } } } }`. It is unblocked when every blocker is completed or canceled.
-- **Comment on an issue**:
-  - Executor: `tools.linear.mutation_commentCreate`, `arguments: { input: { issueId: "SPI-123", body } }`.
-  - CLI: `linear issue comment add SPI-123 --body-file comment.md`.
-  - A plain comment stays in Linear. To reach the reporter of a synced GitHub issue (a `needs-info` question, a won't-fix reason), reply in its **synced thread**: the root comment whose body starts "This comment thread is synced to a corresponding GitHub issue" (read the issue's `comments { nodes { id body parent { id } } }`, or `linear issue comment list SPI-123 --json`). Executor: add `parentId: "<root comment id>"`; CLI: `--reply-to <root comment id>`. A reply there shows on GitHub.
-- **Apply / remove labels**:
-  - Executor: `tools.linear.mutation_issueAddLabel` / `mutation_issueRemoveLabel`, `arguments: { id: "SPI-123", labelId }`.
-  - CLI: `linear issue update SPI-123 --add-label <name>` / `--remove-label <name>`.
-- **Close**:
-  - Comment first, then set the state to Done, or Canceled for won't-do: Executor `tools.linear.mutation_issueUpdate`, `arguments: { id, input: { stateId } }`; CLI `linear issue update SPI-123 --state Done`.
-  - A duplicate is a relation: `mutation_issueRelationCreate` with `type: "duplicate"`, or `linear issue relation add SPI-2 duplicate SPI-1`.
-  - Closing a synced issue closes its GitHub copy.
+- **Create an issue**: `gh issue create --title "..." --body "..."` (or `--body-file body.md`). Use a heredoc or file for multi-line bodies.
+- **Read an issue**: `gh issue view <number> --json number,title,body,state,labels,assignees,comments`.
+- **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
+- **Make an issue a sub-issue of a parent**: `gh issue create --parent <parent> ...`, or `gh issue edit <parent> --add-sub-issue <child>` afterwards (`gh` 2.94+). Older `gh`: `gh api --method POST repos/{owner}/{repo}/issues/<parent>/sub_issues -F sub_issue_id=<child-db-id>` (database id, as in **Blocking** below). Without sub-issues, put `Part of #<parent>` at the top of the child body.
+- **Blocking**: GitHub's **native issue dependencies**, the canonical, UI-visible representation. Add an edge with `gh issue create --blocked-by <n>,<n> ...` or `gh issue edit <child> --add-blocked-by <blocker>` (`gh` 2.94+). Older `gh`: `gh api --method POST repos/{owner}/{repo}/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`, where `<blocker-db-id>` is the blocker's numeric **database id** (`gh api repos/{owner}/{repo}/issues/<n> --jq .id`, _not_ the `#number` or `node_id`). Where dependencies aren't available, fall back to a `Blocked by: #<n>, #<n>` line at the top of the child body. A ticket is unblocked when every blocker is closed.
+- **Count open blockers**: `gh api repos/{owner}/{repo}/issues/<n> --jq .issue_dependencies_summary.blocked_by` (open blockers only; 0 means startable). `gh issue view <n> --json blockedBy` also lists closed blockers, so filter it: `--jq '[.blockedBy.nodes[] | select(.state == "OPEN")] | length'`.
+- **Comment on an issue**: `gh issue comment <number> --body "..."` (or `--body-file comment.md`).
+- **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`.
+- **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>` (add `--reason "not planned"` for won't-do or duplicates). On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
+- **Close from a PR**: put `Fixes #123` in the PR body.
 
-## Pull requests
+Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
-Code and PRs stay on GitHub (`gh`, the `code-host` skill). This clone's `gh` default repo is `spiritledsoftware/neopane`; before the session's first `gh` write, confirm `gh repo set-default --view` prints it. To close an issue from a PR, put `Fixes SPI-123` in the PR body (Linear's magic words). Linear's GitHub integration links the PR and moves the issue to Done when it merges. Use the Linear identifier for synced GitHub issues too: closing in Linear closes the GitHub copy.
+File issues only into `spiritledsoftware/neopane`. This clone's `gh` default repo is set to it (`gh repo set-default`); the original `alexrlocke/neorex` is a separate project. Before the first `gh issue create` of a session, confirm `gh repo set-default --view` prints `spiritledsoftware/neopane`.
 
-**PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_ When `yes`, read and act on external PRs with `gh` (`gh pr view <n>`, then `gh pr view <n> --comments`, which off a TTY prints only the comments; `gh pr diff <n>`, `gh pr comment`, `gh pr edit --add-label`, `gh pr close`), and list them with `gh api --paginate 'repos/{owner}/{repo}/pulls?state=open' --jq '.[] | select(.author_association | IN("OWNER","MEMBER","COLLABORATOR") | not) | {number, title, author: .user.login, labels: [.labels[].name]}'`.
+Older commits, ADRs, and code comments may reference Linear identifiers (`SPI-123`) from before the tracker moved to GitHub Issues. Open issues migrated from Linear include `Migrated from Linear: SPI-123` in their body, so `gh issue list --state all --search "SPI-123"` locates them.
+
+## Pull requests as a triage surface
+
+**PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
+
+When set to `yes`, PRs run through the same labels and states as issues, using the `gh pr` equivalents:
+
+- **Read a PR**: `gh pr view <number>`, then `gh pr view <number> --comments` (off a TTY, `--comments` prints only the comments, not the body), and `gh pr diff <number>` for the diff.
+- **List external PRs for triage**: `gh api --paginate 'repos/{owner}/{repo}/pulls?state=open' --jq '.[] | select(.author_association | IN("OWNER","MEMBER","COLLABORATOR") | not) | {number, title, author: .user.login, author_association, labels: [.labels[].name]}'`.
+- **Comment / label / close**: `gh pr comment`, `gh pr edit --add-label`/`--remove-label`, `gh pr close`.
+
+GitHub shares one number space across issues and PRs, so a bare `#42` may be either: resolve with `gh pr view 42` and fall back to `gh issue view 42`.
 
 ## When a skill says "publish to the issue tracker"
 
-Create a Linear issue in team SPI, in the project `195685cc-087f-4ec9-9bc8-0a0606dd056d`.
+Create a GitHub issue in `spiritledsoftware/neopane`.
 
 ## When a skill says "fetch the relevant ticket"
 
-Read it as in **Read an issue** above; a GitHub number resolves through its URL.
+Read it as in **Read an issue** above.
 
 ## Wayfinding operations
 
 Used by `/wayfinder`. The **map** is a single issue with **child** issues as tickets.
 
-- **Map**: an issue labelled `wayfinder:map` in the project, holding the Notes / Decisions-so-far / Fog body. The current map, "Build the attach core, pane providers and CLI, then rename to neopane", is `SPI-633` (GitHub #95).
-- **Child ticket**: a sub-issue of the map (**Make an issue a sub-issue of a parent**), labelled `wayfinder:<type>` (`research` / `prototype` / `grilling` / `task`). Once claimed, it is assigned to the driving dev.
+- **Map**: a single issue labelled `wayfinder:map`, holding the Notes / Decisions-so-far / Fog body. `gh issue create --label wayfinder:map`.
+- **Child ticket**: an issue linked to the map as a GitHub sub-issue (see **Make an issue a sub-issue of a parent**). Where sub-issues aren't enabled, add the child to a task list in the map body and put `Part of #<map>` at the top of the child body. Labels: `wayfinder:<type>` (`research` / `prototype` / `grilling` / `task`). Once claimed, the ticket is assigned to the driving dev.
 - **Blocking**: see **Blocking** under Conventions.
-- **Frontier query**: one query lists every child with its state, labels, assignee and blockers.
-  - Executor: `tools.linear.query_issue` with `arguments: { id: "<map>" }` and the block below as its `select`.
-  - CLI: `linear api --variable id=<map>` with `query($id: String!) { issue(id: $id) { … } }` on stdin, the block below in place of `…`.
-
-  ```graphql
-  children(first: 250) { nodes { identifier title state { type } labels { nodes { name } } assignee { name }
-    inverseRelations { nodes { type issue { identifier state { type } } } } } }
-  ```
-
-  A child's `blocks` entries in `inverseRelations` are its blockers. Keep the children whose state type is not `completed` / `canceled`, that have no assignee, and whose blockers are all `completed` / `canceled`; the first one wins.
-
-- **Claim**, the session's first write:
-  - Executor: `tools.linear.mutation_issueUpdate`, `arguments: { id, input: { assigneeId: "<viewer id>" } }` (`tools.linear.query_viewer`, `select: "id"`).
-  - CLI: `linear issue update <n> --assignee @me`.
-- **Resolve**: comment the answer, set the state to Done (**Close**), then append a context pointer (gist + link) to the map's Decisions-so-far. Read the map's description first: `issueUpdate`'s `description` replaces it whole, and the CLI's `--description-file` does the same.
+- **Frontier query**: list the map's open children (`gh issue list --state open`, scoped to the map's sub-issues / task list), drop any with an open blocker (see **Count open blockers**, or an open issue in the `Blocked by` line) or an assignee; first in map order wins.
+- **Claim**: `gh issue edit <n> --add-assignee @me`, the session's first write.
+- **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>`, then append a context pointer (gist + link) to the map's Decisions-so-far.
