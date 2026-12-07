@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.5](https://github.com/spiritledsoftware/neopane/compare/v0.2.4...v0.2.5) (2026-12-07)
+
+
+### Documentation
+
+* add logo and favicon assets and center the readme header ([#298](https://github.com/spiritledsoftware/neopane/issues/298)) ([348ac1f](https://github.com/spiritledsoftware/neopane/commit/348ac1f7a0aafcc606b07c4d5325746d452c49d3))
+
 ## [0.2.4](https://github.com/spiritledsoftware/neopane/compare/v0.2.3...v0.2.4) (2026-12-01)
 
 
