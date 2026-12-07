@@ -1,9 +1,17 @@
-# neopane
+<p align="center">
+  <img src="assets/logo-rounded.png" alt="neopane" width="144" />
+</p>
 
-[![CI](https://github.com/spiritledsoftware/neopane/actions/workflows/ci.yml/badge.svg)](https://github.com/spiritledsoftware/neopane/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+<h1 align="center">neopane</h1>
 
-One Neovim, every window a real terminal pane.
+<p align="center">
+  One Neovim, every window a real terminal pane.
+</p>
+
+<p align="center">
+  <a href="https://github.com/spiritledsoftware/neopane/actions/workflows/ci.yml"><img src="https://github.com/spiritledsoftware/neopane/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT" /></a>
+</p>
 
 https://github.com/user-attachments/assets/5787c351-8683-4d67-a079-1d6cbb42e196
 
