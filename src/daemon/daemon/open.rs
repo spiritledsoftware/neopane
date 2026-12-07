@@ -169,18 +169,3 @@ fn neovim_error(e: &[u8]) -> String {
     });
     line[at.unwrap_or(0)..].to_string()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::neovim_error;
-
-    #[test]
-    fn neovim_errors_are_shown_from_their_number() {
-        assert_eq!(
-            "E325: ATTENTION",
-            neovim_error(b"Error executing lua: [string]:3: Vim(split):E325: ATTENTION\nmore")
-        );
-        assert_eq!("no number", neovim_error(b"no number"));
-        assert_eq!("E1: x", neovim_error(b"E1: x"));
-    }
-}

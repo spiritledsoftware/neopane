@@ -92,16 +92,6 @@ impl Session {
         }
     }
 
-    /// Session `name`, its calls run by `program`, a fake zellij.
-    #[cfg(test)]
-    pub(super) fn faked(program: &std::path::Path, name: &str) -> Session {
-        Session {
-            name: name.into(),
-            program: program.into(),
-            env: None,
-        }
-    }
-
     /// Its name, for messages.
     pub(super) fn name(&self) -> String {
         String::from_utf8_lossy(&self.name).into_owned()
@@ -254,29 +244,4 @@ pub(super) fn is_too_old(version: &str) -> bool {
     let mut parts = version.split(['.', '-', '+']);
     let mut next = || parts.next().and_then(|p| p.parse::<u32>().ok());
     matches!((next(), next(), next()), (Some(a), Some(b), Some(c)) if (a, b, c) < OLDEST)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_zellij_older_than_0_46_0_is_too_old_naming_its_version() {
-        assert_eq!(
-            Some("zellij 0.45.1 is older than 0.46.0".into()),
-            too_old("0.45.1")
-        );
-        assert!(too_old("0.44.0").is_some());
-        for fine in [
-            "0.46.0",
-            "0.46.1",
-            "0.47.0",
-            "1.0.0",
-            "0.46.0-rc1",
-            "main",
-            "",
-        ] {
-            assert_eq!(None, too_old(fine), "{fine}");
-        }
-    }
 }

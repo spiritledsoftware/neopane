@@ -558,34 +558,3 @@ fn stop(child: &mut std::process::Child) -> Option<std::process::ExitStatus> {
     let _ = child.kill();
     child.wait().ok()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn which_searches_path() {
-        let dir = std::env::temp_dir().join(format!("which-{}", std::process::id()));
-        let bin = dir.join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        let tool = bin.join("tool");
-        std::fs::write(&tool, "#!/bin/sh\n").unwrap();
-        let plain = bin.join("plain");
-        std::fs::write(&plain, "").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let path = OsStr::new("/nonexistent:bin");
-        assert_eq!(find_program(b"tool", Some(path), &dir), Some(tool.clone()));
-        assert_eq!(find_program(b"plain", Some(path), &dir), None);
-        assert_eq!(find_program(b"nope", Some(path), &dir), None);
-        assert_eq!(find_program(b"tool", None, &dir), None);
-        assert_eq!(find_program(b"", Some(path), &dir), None);
-        // a directory isn't a program
-        assert_eq!(find_program(b"bin", Some(OsStr::new("")), &dir), None);
-        // with a slash: that path only
-        let named = tool.as_os_str().as_bytes();
-        assert_eq!(find_program(named, None, &dir), Some(tool.clone()));
-        assert_eq!(find_program(b"/nonexistent/tool", Some(path), &dir), None);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-}

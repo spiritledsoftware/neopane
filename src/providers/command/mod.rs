@@ -766,12 +766,6 @@ impl CommandProvider {
         };
         self.running.iter_mut().map(|r| &mut r.run).chain(events)
     }
-
-    /// Whether `events` is running, not waiting to start again.
-    #[cfg(test)]
-    fn events_running(&self) -> bool {
-        matches!(self.events_run, Some(Events::Running { .. }))
-    }
 }
 
 impl PaneProvider for CommandProvider {

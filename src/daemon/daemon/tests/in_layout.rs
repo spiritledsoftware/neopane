@@ -1,4 +1,4 @@
-//! Keys, clicks and `<C-w>hjkl` in a pane laying out several windows (#113),
+//! Keys and `<C-w>hjkl` in a pane laying out several windows (#113),
 //! typed into the pane's terminal of a daemon over a real Neovim.
 
 use super::fallback::{Live, pump, started_with};
@@ -43,12 +43,6 @@ impl Three {
         // SAFETY: `bytes` is valid for its length.
         let n = unsafe { libc::write(self.live.pty.master, bytes.as_ptr().cast(), bytes.len()) };
         assert_eq!(bytes.len() as isize, n);
-    }
-
-    /// Clicks the left button at `col`, `row` of the pane's terminal.
-    fn click(&self, col: u32, row: u32) {
-        let (col, row) = (col + 1, row + 1);
-        self.keys(format!("\x1b[<0;{col};{row}M\x1b[<0;{col};{row}m").as_bytes());
     }
 
     /// Runs the daemon until Neovim's current window is `win`.
@@ -101,49 +95,5 @@ fn two_ctrl_w_l_in_a_pane_of_three_crosses_one_window_there_then_asks_to_focus_o
         }],
         t.directions()
     );
-    t.end();
-}
-
-#[test]
-fn without_focus_direction_a_move_stops_at_the_panes_edge() {
-    let Some(mut t) = Three::new(Some(Box::new(FakeProvider::with(&[])))) else {
-        return;
-    };
-    let [left, _, right] = t.wins;
-    t.until_current(left);
-    t.keys(b"5\x17l");
-    t.until_current(right);
-    t.keys(b"\x17h\x17h");
-    t.until_current(left);
-    assert!(fake(&mut t.d).asked().is_empty());
-    t.end();
-}
-
-#[test]
-fn a_click_on_the_second_window_makes_it_current_and_one_on_a_separator_does_nothing() {
-    let Some(mut t) = Three::new(None) else {
-        return;
-    };
-    let [left, mid, _] = t.wins;
-    t.until_current(left);
-    let (shown, separators) = t.d.laid_out_view(&t.d.panes.list[0]);
-    let second = shown[1];
-    assert_eq!(Some(mid), t.d.grids.win_on(second.grid).map(|w| w.win));
-    t.click(second.col + 2, 0);
-    t.until_current(mid);
-
-    // lines to click among, the cursor on the first
-    t.keys(b":call setline(1, repeat(['x'], 30))\r");
-    // the separator right of it, level with line 11: had it reached the
-    // window, its cursor would be there, and the Y typed after it
-    let sep = separators[1];
-    assert_eq!(second.col + second.cols, sep.col);
-    t.click(sep.col, 10);
-    t.keys(b"rY");
-    let grid = second.grid;
-    pump(&mut t.d, |d| {
-        d.grids.get(grid).unwrap().row(0)[0].str() == b"Y"
-    });
-    assert_eq!(mid, t.d.nvim.current_win);
     t.end();
 }

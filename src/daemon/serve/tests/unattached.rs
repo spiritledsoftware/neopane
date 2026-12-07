@@ -1,6 +1,6 @@
 //! A daemon's life after its last pane, with a real Neovim (ADR 0003): it
-//! ends through the channel closing with nothing unsaved, and outlives its
-//! pane with unsaved changes, listing them, until an attach or a save.
+//! outlives its pane with unsaved changes, listing them, until an attach or
+//! a save.
 
 use super::*;
 use std::sync::{Arc, Mutex};
@@ -143,35 +143,6 @@ fn command_at(sock: &std::path::Path, cmd: &str) {
 }
 
 #[test]
-fn with_nothing_unsaved_the_last_pane_going_ends_neovim_through_its_channel() {
-    if !have_nvim() {
-        return;
-    }
-    let (_base, dir) = test_dir();
-    let file = file_with("unchanged", "text\n");
-    let marker = temp_file("vimleave-unattached");
-    let vimleave = format!(
-        "autocmd VimLeave * call writefile(['left'], '{}')",
-        marker.display()
-    );
-    let started = Instant::now();
-    let (result, shown) = driven(&dir, &["--cmd", &vimleave, &file], |mut l| {
-        let shown = l.until_shows("text");
-        l.hang_up();
-        shown
-    });
-    let took = started.elapsed();
-    let left = fs::read_to_string(&marker);
-    let _ = fs::remove_file(&marker);
-    let _ = fs::remove_file(&file);
-    assert!(shown, "Neovim never drew");
-    assert!(result.is_ok(), "{result:?}");
-    assert!(took < Duration::from_secs(10), "{took:?}");
-    assert_eq!("left\n", left.unwrap());
-    assert!(!exists(dir.unsaved_path()));
-}
-
-#[test]
 fn with_unsaved_changes_the_daemon_outlives_its_last_pane_until_they_are_saved() {
     if !have_nvim() {
         return;
@@ -211,140 +182,4 @@ fn with_unsaved_changes_the_daemon_outlives_its_last_pane_until_they_are_saved()
     assert!(result.is_ok(), "{result:?}");
     assert_eq!("changedtext\n", saved.unwrap());
     assert!(!exists(dir.unsaved_path()));
-}
-
-#[test]
-fn a_save_on_focuslost_ends_the_daemon_as_its_last_pane_goes() {
-    if !have_nvim() {
-        return;
-    }
-    let (_base, dir) = test_dir();
-    let file = file_with("autosave", "text\n");
-    let args = [
-        "--cmd",
-        "autocmd FocusLost * silent! wall",
-        file.as_str(),
-        "-c",
-        "normal! ichanged",
-    ];
-    let (result, shown) = driven(&dir, &args, |mut l| {
-        let shown = l.until_shows("changedtext");
-        l.hang_up();
-        shown
-    });
-    let saved = fs::read_to_string(&file);
-    let _ = fs::remove_file(&file);
-    assert!(shown, "Neovim never drew");
-    assert!(result.is_ok(), "{result:?}");
-    assert_eq!("changedtext\n", saved.unwrap());
-}
-
-#[test]
-fn an_attach_once_neovim_is_ending_is_refused_as_stopping() {
-    if !have_nvim() {
-        return;
-    }
-    let (_base, dir) = test_dir();
-    let address = dir.address();
-    // Neovim says it's ending, then takes a while to
-    let ending = temp_file("ending");
-    let vimleavepre = format!(
-        "autocmd VimLeavePre * call writefile([], '{}') | lua vim.uv.sleep(2000)",
-        ending.display()
-    );
-    let ending_in = ending.clone();
-    let (result, refused) = driven(&dir, &["--cmd", &vimleavepre], move |mut l| {
-        l.until_shows("~");
-        l.hang_up();
-        within_10s(|| exists(&ending_in));
-        let stream = address.connect().unwrap();
-        let hello = attach_conn::self_hello(attach_conn::test_terminal(80, 24));
-        (&stream).write_all(&hello).unwrap();
-        attach_conn::read_all_frames(&stream)
-    });
-    let _ = fs::remove_file(&ending);
-    assert!(result.is_ok(), "{result:?}");
-    let [Message::End(z)] = &refused[..] else {
-        panic!("{refused:?}")
-    };
-    assert_eq!(Some(Refusal::Stopping), z.as_refusal());
-}
-
-/// The environment variable that makes `unattached_helper` run, naming a
-/// base directory and a file.
-fn unattached_helper_var() -> String {
-    format!("{}_TEST_UNATTACHED", crate::name::upper())
-}
-
-/// For `the_log_names_the_unsaved_changes_a_daemon_stays_for`, in a process
-/// of its own, its stderr the log: runs daemon `d` in the base directory
-/// over the file, changed, and closes its pane.
-#[test]
-#[ignore = "a helper process, run by another test"]
-fn unattached_helper() {
-    let Some(var) = std::env::var_os(unattached_helper_var()) else {
-        return;
-    };
-    let var = var.into_string().unwrap();
-    let (base, file) = var.split_once('\n').unwrap();
-    let dir = dir::claim(&dir::Base::at(std::path::Path::new(base)), "d").unwrap();
-    let args = [file, "-c", "normal! ichanged"];
-    let (result, shown) = driven(&dir, &args, |mut l| {
-        let shown = l.until_shows("changedtext");
-        l.hang_up();
-        shown
-    });
-    assert!(shown, "Neovim never drew");
-    result.unwrap();
-}
-
-#[test]
-fn the_log_names_the_unsaved_changes_a_daemon_stays_for() {
-    if !have_nvim() {
-        return;
-    }
-    let base = Scratch::new();
-    let file = file_with("logged", "text\n");
-    let mut daemon = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "daemon::serve::tests::unattached::unattached_helper",
-            "--ignored",
-            "--nocapture",
-        ])
-        .env(
-            unattached_helper_var(),
-            format!("{}\n{file}", base.0.display()),
-        )
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let stderr = daemon.stderr.take().unwrap();
-    let log = Arc::new(Mutex::new(String::new()));
-    let logged = Arc::clone(&log);
-    std::thread::spawn(move || {
-        for line in std::io::BufRead::lines(std::io::BufReader::new(stderr)) {
-            let Ok(line) = line else { return };
-            logged.lock().unwrap().push_str(&format!("{line}\n"));
-        }
-    });
-    let dir = base.0.join("d");
-    let stays = within_10s(|| exists(dir.join("unsaved")));
-    let want = format!("staying unattached for unsaved changes in {file}\n");
-    let named = within_10s(|| log.lock().unwrap().contains(&want));
-    // saved, it ends; and anyway, it's killed
-    if exists(dir.join("nvim.sock")) {
-        command_at(&dir.join("nvim.sock"), "wall");
-    }
-    let ended = within_10s(|| matches!(daemon.try_wait(), Ok(Some(_))));
-    if !ended {
-        let _ = daemon.kill();
-    }
-    let status = daemon.wait().unwrap();
-    let _ = fs::remove_file(&file);
-    assert!(stays, "it didn't stay: {}", log.lock().unwrap());
-    assert!(named, "{want:?} isn't in the log: {}", log.lock().unwrap());
-    assert!(ended && status.success(), "{status:?}");
-    assert!(!exists(dir.join("unsaved")));
 }

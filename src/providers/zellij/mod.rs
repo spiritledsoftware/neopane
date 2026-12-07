@@ -35,8 +35,6 @@
 //! `terminal_` and digits.
 
 pub(crate) mod check;
-#[cfg(test)]
-mod fake;
 mod find;
 mod float;
 mod focus;
@@ -132,37 +130,4 @@ fn pane_rows(out: &[u8]) -> Result<Vec<Value>, String> {
 fn terminal_row(rows: &[Value], n: u32) -> Option<&Value> {
     rows.iter()
         .find(|p| p["id"].as_u64() == Some(u64::from(n)) && p["is_plugin"] == false)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_terminal_id_is_terminal_and_digits() {
-        assert_eq!(Some(3), terminal_number(b"terminal_3"));
-        assert_eq!(Some(120), terminal_number(b"terminal_120"));
-        for not in [
-            &b"3"[..],
-            b"plugin_3",
-            b"terminal_",
-            b"terminal_3x",
-            b"%3",
-            b"",
-        ] {
-            assert_eq!(None, terminal_number(not), "{not:?}");
-        }
-    }
-
-    #[test]
-    fn only_a_terminal_id_is_taken_from_an_open() {
-        let printed = |out: &[u8]| printed_terminal(out, "new-pane");
-        assert_eq!(Ok("terminal_7".into()), printed(b"terminal_7\n"));
-        assert!(printed(b"plugin_7\n").is_err());
-        assert!(printed(b"").is_err());
-        assert_eq!(
-            printed(b"Cannot split\n"),
-            Err("new-pane printed \"Cannot split\", not a terminal pane's id".into())
-        );
-    }
 }

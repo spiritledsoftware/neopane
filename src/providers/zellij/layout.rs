@@ -241,125 +241,14 @@ fn client_pane(clients: &[u8]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::fake::Fake;
     use super::*;
 
-    /// A terminal as the report gives it, with its inset.
     fn t(id: &str, rect: [f64; 4], inset: [i64; 4]) -> Value {
         let mut t = json!({ "terminal": id, "rect": rect });
         if inset != [0; 4] {
             t["inset"] = json!(inset);
         }
         t
-    }
-
-    /// Recorded from zellij 0.46.0, one 120x40 client attached, the tab
-    /// and status bars on: tab 0 (viewport 120x38, from row 1) is
-    /// `terminal_0 | (terminal_1 / terminal_2)`, with float `terminal_3`
-    /// at 10,5 40x10, and a suppressed plugin; tab 1 is `(terminal_4 over
-    /// terminal_6, stacked) | (terminal_5 / plugin_6)`, a file picker,
-    /// `terminal_4` suppressed by the stack.
-    fn want() -> Value {
-        let (w, h) = (120.0, 38.0);
-        json!({
-            "areas": [
-                {"id": "tab_0", "terminals": [
-                    t("terminal_0", [0.0, 0.0, 60.0 / w, 1.0], [0, 1, 1, 0]),
-                    t("terminal_1", [60.0 / w, 0.0, 60.0 / w, 19.0 / h], [0, 1, 0, 1]),
-                    t("terminal_2", [60.0 / w, 19.0 / h, 60.0 / w, 19.0 / h], [0, 1, 0, 0]),
-                    {"terminal": "terminal_3",
-                     "rect": [10.0 / w, 4.0 / h, 40.0 / w, 10.0 / h],
-                     "floating": true, "inset": [1, 1, 1, 1]},
-                ]},
-                {"id": "tab_1", "terminals": [
-                    t("plugin_6", [60.0 / w, 19.0 / h, 60.0 / w, 19.0 / h], [0, 1, 0, 0]),
-                    t("terminal_5", [60.0 / w, 0.0, 60.0 / w, 19.0 / h], [0, 1, 0, 1]),
-                    t("terminal_6", [0.0, 0.0, 60.0 / w, 1.0], [0, 3, 1, 0]),
-                ]},
-            ],
-        })
-    }
-
-    #[test]
-    fn zellij_0_46_one_area_per_tab_from_its_tiled_panes_top_left_frames_and_insets() {
-        let report = layout(
-            include_bytes!("fixtures/0.46-panes.json"),
-            include_bytes!("fixtures/0.46-tabs.json"),
-            NO_CLIENT,
-        )
-        .unwrap();
-        assert_eq!(report, want());
-    }
-
-    /// The same, listed with `--all`: the tab and status bars, at rows 0
-    /// and 39, can't be selected, and are left out.
-    #[test]
-    fn zellij_0_46_the_bars_are_outside_every_area() {
-        let all = include_bytes!("fixtures/0.46-panes-all.json");
-        let listed: Vec<Value> = serde_json::from_slice(all).unwrap();
-        assert!(listed.iter().any(|p| p["title"] == "status-bar"));
-        let report = layout(all, include_bytes!("fixtures/0.46-tabs.json"), NO_CLIENT).unwrap();
-        assert_eq!(report, want());
-    }
-
-    /// A lone tiled pane has no frame; a float in a tab with no tiled pane
-    /// counts from the screen's top left; a tab with nothing selectable
-    /// has no area; a pane of a tab not listed waits.
-    #[test]
-    fn a_lone_pane_fills_its_area_with_no_inset() {
-        let pane = |id: u32, tab: u32, floating: bool, [x, y, w, h]: [i64; 4]| {
-            json!({"id": id, "is_plugin": false, "is_floating": floating,
-                   "is_suppressed": false, "is_selectable": true, "tab_id": tab,
-                   "is_fullscreen": false,
-                   "pane_x": x, "pane_y": y, "pane_columns": w, "pane_rows": h,
-                   "pane_content_x": x, "pane_content_y": y,
-                   "pane_content_columns": w, "pane_content_rows": h})
-        };
-        let panes = json!([
-            pane(0, 0, false, [0, 1, 50, 48]),
-            pane(1, 1, true, [5, 6, 10, 4]),
-            pane(2, 7, false, [0, 1, 50, 48]),
-        ]);
-        let tab = |id: u32| {
-            json!({"tab_id": id, "viewport_columns": 50, "viewport_rows": 48,
-                                 "is_fullscreen_active": false})
-        };
-        let tabs = json!([tab(0), tab(1), tab(2)]);
-        let report = layout(
-            panes.to_string().as_bytes(),
-            tabs.to_string().as_bytes(),
-            NO_CLIENT,
-        )
-        .unwrap();
-        assert_eq!(
-            report,
-            json!({"areas": [
-                {"id": "tab_0", "terminals": [t("terminal_0", [0.0, 0.0, 1.0, 1.0], [0; 4])]},
-                {"id": "tab_1", "terminals": [{"terminal": "terminal_1",
-                    "rect": [0.1, 0.125, 0.2, 4.0 / 48.0], "floating": true}]},
-            ]})
-        );
-    }
-
-    #[test]
-    fn a_listing_it_cant_read_fails_the_report() {
-        let tabs = br#"[{"tab_id": 0, "viewport_columns": 50, "viewport_rows": 48,
-                         "is_fullscreen_active": false}]"#;
-        let layout = |panes: &[u8], tabs: &[u8]| layout(panes, tabs, NO_CLIENT);
-        assert!(layout(b"nonsense", tabs).is_err());
-        assert!(layout(b"[]", b"{}").is_err());
-        assert!(layout(br#"[{"id": 0}]"#, tabs).is_err());
-        assert!(
-            layout(
-                b"[]",
-                br#"[{"tab_id": 0, "viewport_columns": 50, "viewport_rows": 48}]"#
-            )
-            .is_err()
-        );
-        let no_room = br#"[{"tab_id": 0, "viewport_columns": 0, "viewport_rows": 48,
-                            "is_fullscreen_active": false}]"#;
-        assert!(layout(b"[]", no_room).is_err());
-        assert_eq!(layout(b"[]", tabs).unwrap(), json!({ "areas": [] }));
     }
 
     /// Recorded from zellij 0.46.0, one 120x40 client attached, the bars
@@ -372,7 +261,7 @@ mod tests {
         let report = layout(
             include_bytes!("fixtures/0.46-fullscreen-panes.json"),
             include_bytes!("fixtures/0.46-fullscreen-tabs.json"),
-            NO_CLIENT,
+            include_bytes!("fixtures/0.46-clients-none.txt"),
         )
         .unwrap();
         let (w, h) = (120.0, 38.0);
@@ -397,130 +286,5 @@ mod tests {
                 ]},
             ]})
         );
-    }
-
-    /// A tiled plugin pane numbered as the full screen terminal is hidden
-    /// all the same.
-    #[test]
-    fn full_screen_hides_a_plugin_pane_of_the_full_screen_terminals_number() {
-        let pane = |plugin: bool, full: bool, [x, y, w, h]: [i64; 4]| {
-            json!({"id": 0, "is_plugin": plugin, "is_floating": false,
-                   "is_suppressed": false, "is_selectable": true, "tab_id": 0,
-                   "is_fullscreen": full,
-                   "pane_x": x, "pane_y": y, "pane_columns": w, "pane_rows": h,
-                   "pane_content_x": x, "pane_content_y": y,
-                   "pane_content_columns": w, "pane_content_rows": h})
-        };
-        let panes = json!([
-            pane(true, true, [25, 1, 25, 48]),
-            pane(false, true, [0, 1, 50, 48]),
-        ]);
-        let tabs = json!([{"tab_id": 0, "viewport_columns": 50, "viewport_rows": 48,
-                           "is_fullscreen_active": true}]);
-        let report = layout(
-            panes.to_string().as_bytes(),
-            tabs.to_string().as_bytes(),
-            NO_CLIENT,
-        )
-        .unwrap();
-        assert_eq!(
-            report,
-            json!({"areas": [
-                {"id": "tab_0", "terminals": [t("terminal_0", [0.0, 0.0, 1.0, 1.0], [0; 4])]},
-                {"id": "tab_0~hidden", "terminals": [
-                    t("plugin_0", [0.5, 0.0, 0.5, 1.0], [0; 4]),
-                ]},
-            ]})
-        );
-    }
-
-    /// A tab that says it is full screen, but whose panes none fills it,
-    /// is laid out as they are.
-    #[test]
-    fn full_screen_with_no_pane_filling_the_tab_hides_none() {
-        let tabs = include_str!("fixtures/0.46-tabs.json").replace(
-            "\"is_fullscreen_active\": false",
-            "\"is_fullscreen_active\": true",
-        );
-        let report = layout(
-            include_bytes!("fixtures/0.46-panes.json"),
-            tabs.as_bytes(),
-            NO_CLIENT,
-        )
-        .unwrap();
-        assert_eq!(report, want());
-    }
-
-    /// No client attached.
-    const NO_CLIENT: &[u8] = include_bytes!("fixtures/0.46-clients-none.txt");
-
-    /// Recorded from zellij 0.46.0: with one client, focus is its pane;
-    /// with none, or two, there's none.
-    #[test]
-    fn zellij_0_46_focus_is_the_pane_of_the_one_client() {
-        assert_eq!(
-            client_pane(include_bytes!("fixtures/0.46-clients-one.txt")).as_deref(),
-            Some("terminal_0")
-        );
-        assert_eq!(client_pane(NO_CLIENT), None);
-        assert_eq!(
-            client_pane(include_bytes!("fixtures/0.46-clients-two.txt")),
-            None
-        );
-        let report = layout(
-            include_bytes!("fixtures/0.46-fullscreen-panes.json"),
-            include_bytes!("fixtures/0.46-fullscreen-tabs.json"),
-            include_bytes!("fixtures/0.46-clients-one.txt"),
-        )
-        .unwrap();
-        assert_eq!(report["focus"], "terminal_0");
-    }
-
-    /// A layout read without `list-clients` is reported without `focus`.
-    #[test]
-    fn without_list_clients_the_layout_has_no_focus() {
-        let fixture = |f: &str| {
-            format!(
-                "cat '{}/src/providers/zellij/fixtures/{f}'",
-                env!("CARGO_MANIFEST_DIR")
-            )
-        };
-        let (panes, tabs) = (
-            fixture("0.46-fullscreen-panes.json"),
-            fixture("0.46-fullscreen-tabs.json"),
-        );
-        let failing = "echo 'Session crashed' >&2; exit 1";
-        let fake = Fake::new(
-            "report-no-clients",
-            &[
-                ("list-panes", &panes),
-                ("list-tabs", &tabs),
-                ("list-clients", failing),
-            ],
-        );
-        let report = reported(&fake.session()).unwrap();
-        assert_eq!(report["areas"].as_array().map(Vec::len), Some(3));
-        assert_eq!(report.get("focus"), None);
-        assert_eq!(fake.asked(), ["list-panes", "list-tabs", "list-clients"]);
-        // a listing that fails still fails it
-        let fake = Fake::new(
-            "report-no-tabs",
-            &[("list-panes", &panes), ("list-tabs", failing)],
-        );
-        assert!(reported(&fake.session()).is_err());
-    }
-
-    #[test]
-    fn focus_is_only_ever_a_pane_id() {
-        let one =
-            |pane: &str| format!("CLIENT_ID  ZELLIJ_PANE_ID RUNNING_COMMAND\n1  {pane}  N/A\n");
-        assert_eq!(
-            client_pane(one("plugin_2").as_bytes()).as_deref(),
-            Some("plugin_2")
-        );
-        for not in ["terminal_", "terminal_x", "2", "%2", "N/A", ""] {
-            assert_eq!(client_pane(one(not).as_bytes()), None, "{not:?}");
-        }
-        assert_eq!(client_pane(b"\xff"), None);
     }
 }

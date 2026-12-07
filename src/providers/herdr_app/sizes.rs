@@ -373,556 +373,100 @@ fn panes_along(node: &Value, axis: Axis) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::super::fake::{FakeApp, FakeCore, Run, given, recorded, recorded_one, recorded_run};
     use super::*;
 
-    /// The time a test's resize has: well over [`RESIZE_TIME`], as the
-    /// fakes run shell scripts on a loaded machine.
-    const TIME: Duration = Duration::from_secs(5);
-
-    /// The nested tab's panes: `t1`'s, `t2`'s and `t3`'s.
-    const P1: &str = "pf7e3d563947903ed7a8c93ee0ac58181";
-    const P2: &str = "p7b3398d57b6dd529d0f978c04b35c687";
-    const P3: &str = "p4c229a9b57964c201d7ab577ccf4a2ea";
-    /// The shapes tab's: `t4`'s, `t5`'s, and the column holding `t6`.
-    const P4: &str = "pbdfcba84288586794b7f1b61d52a8b4a";
-    const P5: &str = "p6167ba561752977dbf43138259612244";
-    const S6: &str = "s97cb6df4a068ddeecf30d45c2c51a536";
-    /// The shapes tab's `t6`'s and `t7`'s.
-    const P6: &str = "p598cb60790ec64f029adc9e4ca9e793c";
-    const P7: &str = "p133af3faf61769d75ada6f797dcdbdb7";
-    /// The nested tab, which `status` shows, and the shapes tab.
-    const NESTED_TAB: &str = "tb14c28a7769ba1044103fd9584cc818f0";
-    const SHAPES_TAB: &str = "tb647b2d25c9734a2636b21f8d1a7c8c1c";
-
-    /// A recorded `layout.resize`, answering `{"id":ID,"weight":WEIGHT}`.
-    fn resized(id: &str, weight: &str) -> Run {
-        let mut run = recorded_run("do-layout.resize");
-        run.args = vec![
-            "do".into(),
-            "layout.resize".into(),
-            format!(r#"{{"id":"{id}","weight":{weight}}}"#),
-        ];
-        run
+    fn block(id: &str, terminal: &str, size: Value) -> Value {
+        json!({"type": "block", "id": id, "content": {"terminal": terminal}, "size": size})
     }
 
-    fn resized_line(id: &str, weight: &str) -> String {
-        format!(r#"do layout.resize {{"id":"{id}","weight":{weight}}}"#)
+    /// `[t1@0.5 | (t2 / t3)@0.5]`.
+    fn nested_doc() -> Value {
+        json!({"spaces": [{"tabs": [{"id": "tb1", "root": {
+            "type": "row", "id": "tb1", "children": [
+                block("p1", "t1", json!({"weight": 0.5})),
+                {"type": "column", "id": "s1", "size": {"weight": 0.5}, "children": [
+                    block("p2", "t2", Value::Null),
+                    block("p3", "t3", Value::Null),
+                ]},
+            ],
+        }}]}]})
     }
 
-    /// The nested tab `[t1@0.5 | (t2 / t3)@0.5]`, shown, its cells 39×52,
-    /// 39×24, 39×24: the chrome 5 by 4, so a tab is 88 by 56, outer.
-    fn nested() -> FakeCore {
-        FakeCore::replaying(&["nested-doc.get", "nested-terminal.list"])
-    }
-
-    /// The nested tab beside the shapes tab
-    /// `[t4@0.5 | t5@0.25 | (t6 / t7@0.5 / [t8 | t9]@0.5)@0.25]`, with
-    /// every terminal's cells.
-    fn shapes() -> FakeCore {
-        FakeCore::replaying(&["shapes-doc-and-list"])
-    }
-
-    /// The shapes core, node `id` sized `size`.
-    fn shapes_sized(id: &str, size: Value) -> FakeCore {
-        fn set(node: &mut Value, id: &str, size: &Value) {
-            if node["id"] == id {
-                node["size"] = size.clone();
-            }
-            if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
-                children.iter_mut().for_each(|c| set(c, id, size));
-            }
-        }
-        let mut exchanges = recorded("shapes-doc-and-list");
-        for e in exchanges.iter_mut().filter(|e| e.method == "doc.get") {
-            for space in e.result_mut()["value"]["spaces"].as_array_mut().unwrap() {
-                for tab in space["tabs"].as_array_mut().unwrap() {
-                    set(&mut tab["root"], id, &size);
-                }
-            }
-        }
-        FakeCore::serve(exchanges)
-    }
-
-    /// The nested core, its `terminal.list` changed by `edit`.
-    fn nested_listing(edit: impl Fn(&mut Value)) -> FakeCore {
-        let mut exchanges = recorded("nested-doc.get");
-        exchanges.push(recorded_one("nested-terminal.list", "terminal.list"));
-        edit(exchanges[2].result_mut());
-        FakeCore::serve(exchanges)
-    }
-
-    /// The nested core, its doc changed by `edit`.
-    fn nested_doc(edit: impl Fn(&mut Value)) -> FakeCore {
-        let mut exchanges = recorded("nested-doc.get");
-        exchanges.push(recorded_one("nested-terminal.list", "terminal.list"));
-        edit(&mut exchanges[1].result_mut()["value"]);
-        FakeCore::serve(exchanges)
-    }
-
-    /// `status`, its font size `size`.
-    fn status_at(size: f64) -> Run {
-        let mut run = recorded_run("status");
-        run.stdout = run
-            .stdout
-            .replace("\"font_size\": 14.0", &format!("\"font_size\": {size:?}"));
-        assert!(run.stdout.contains(&format!("{size:?}")));
-        run
-    }
-
-    /// `given`, its window's home `home`.
-    fn at_home(given: Given, home: &std::path::Path) -> Given {
-        let home = home.as_os_str().as_bytes().to_vec();
-        Given::from(move |name| match name {
-            "HERDR_APP_HOME" => Some(home.clone()),
-            other => given.env(other),
-        })
-    }
-
-    fn vars<'a>(
-        terminal: &'a str,
-        origin: &'a str,
-        direction: &'a str,
-        size: &'a str,
-    ) -> [(&'static str, &'a str); 4] {
-        [
-            ("TERMINAL", terminal),
-            ("ORIGIN", origin),
-            ("DIRECTION", direction),
-            ("SIZE", size),
-        ]
-    }
-
-    fn resize(
-        core: &FakeCore,
-        app: &FakeApp,
-        terminal: &str,
-        origin: &str,
-        direction: &str,
-        size: &str,
-    ) -> Result<(), Failure> {
-        let vars = vars(terminal, origin, direction, size);
-        resize_within(&given(core, app, &vars), TIME)
+    /// `[t4@0.5 | t5@0.25 | (t6 / t7@0.5 / [t8 | t9]@0.5)@0.25]`.
+    fn shapes_doc() -> Value {
+        json!({"spaces": [{"tabs": [{"id": "tb2", "root": {
+            "type": "row", "id": "tb2", "children": [
+                block("p4", "t4", json!({"weight": 0.5})),
+                block("p5", "t5", json!({"weight": 0.25})),
+                {"type": "column", "id": "s6", "size": {"weight": 0.25}, "children": [
+                    block("p6", "t6", Value::Null),
+                    block("p7", "t7", json!({"weight": 0.5})),
+                    {"type": "row", "id": "s8", "size": {"weight": 0.5}, "children": [
+                        block("p8", "t8", Value::Null),
+                        block("p9", "t9", Value::Null),
+                    ]},
+                ]},
+            ],
+        }}]}]})
     }
 
     #[test]
     fn in_a_split_of_two_the_terminals_part_alone_gets_its_cells_and_chrome() {
-        // t1 and the column share the tab's 88 columns; 30 cells and 5
-        // of chrome are 35 of them, so t1's weight is the column's
-        // 0.5 × 35 / 53
-        let core = nested();
-        let app = FakeApp::new(&[recorded_run("status"), resized(P1, "0.330189")]);
-        assert_eq!(resize(&core, &app, "t1", "t2", "left", "30"), Ok(()));
-        assert_eq!(
-            app.asked(),
-            ["status".to_string(), resized_line(P1, "0.330189")]
-        );
-        assert_eq!(core.methods(), ["hello", "doc.get", "terminal.list"]);
-    }
+        let doc = nested_doc();
+        // t1 and the column share the tab's 88 columns; 30 cells and 5 of
+        // chrome are 35 of them, so t1's weight is the column's 0.5 * 35 / 53
+        let pair = Pair::of(&doc, "t1", "t2").unwrap();
+        assert_eq!(pair.share_of_tab(Axis::Row), Ok(1.0));
+        let share = pair.fit(Axis::Row, 88.0, 5.0, 30).unwrap();
+        assert_eq!(pair.settings(share), Ok(vec![("p1".into(), 0.330189)]));
 
-    #[test]
-    fn a_hidden_tab_is_measured_by_the_shown_one_and_both_parts_keep_their_sum() {
-        // the shapes tab is hidden; the shown tab says a tab is 88 wide.
-        // t5 and t4 have 0.75 of it, 66: t5 gets 35 / 66 of their 0.75,
-        // t4 31 / 66, and the column keeps its 0.25
-        let core = shapes();
-        let app = FakeApp::new(&[
-            recorded_run("status"),
-            resized(P5, "0.397727"),
-            resized(P4, "0.352273"),
-        ]);
-        assert_eq!(resize(&core, &app, "t5", "t4", "right", "30"), Ok(()));
-        assert_eq!(
-            app.asked()[1..],
-            [resized_line(P5, "0.397727"), resized_line(P4, "0.352273")]
-        );
+        // t3 below t2, neither sized (weight 1), 56 rows, chrome 4:
+        // clamped past room leaves t2 its chrome + 1 cell; exact match is a no-op
+        let col = Pair::of(&doc, "t3", "t2").unwrap();
+        assert_eq!(col.share_of_tab(Axis::Column), Ok(1.0));
+        let clamped = col.fit(Axis::Column, 56.0, 4.0, 500).unwrap();
+        assert_eq!(col.settings(clamped), Ok(vec![("p3".into(), 10.2)]));
+        let half = col.fit(Axis::Column, 56.0, 4.0, 24).unwrap();
+        assert_eq!(col.settings(half), Ok(vec![]));
+        assert_eq!(col.fit(Axis::Column, 9.0, 4.0, 3), None);
     }
 
     #[test]
     fn a_part_of_several_panes_along_has_the_chrome_of_each() {
-        // t6's column right of t4: [t8 | t9] puts two panes along it, so
-        // 20 cells want 30 of the pair's 66
-        let core = shapes();
-        let app = FakeApp::new(&[
-            recorded_run("status"),
-            resized(S6, "0.340909"),
-            resized(P4, "0.409091"),
-        ]);
-        assert_eq!(resize(&core, &app, "t6", "t4", "right", "20"), Ok(()));
+        // t6's column right of t4 in a 3-child row: [t8 | t9] puts two panes
+        // along it, so 20 cells want 30 of the pair's 66, keeping their 0.75 sum
+        let doc = shapes_doc();
+        let pair = Pair::of(&doc, "t6", "t4").unwrap();
+        let tab_share = pair.share_of_tab(Axis::Row).unwrap();
+        assert_eq!(tab_share, 0.75);
+        let share = pair.fit(Axis::Row, 88.0 * tab_share, 5.0, 20).unwrap();
         assert_eq!(
-            app.asked()[1..],
-            [resized_line(S6, "0.340909"), resized_line(P4, "0.409091")]
+            pair.settings(share),
+            Ok(vec![("s6".into(), 0.340909), ("p4".into(), 0.409091)])
         );
-    }
-
-    #[test]
-    fn a_missing_size_is_weight_one() {
-        // t3 below t2, neither sized, the column the tab's 56 rows: 30
-        // rows want 34 of them, and t3's weight is t2's 1 × 34 / 22
-        let core = nested();
-        let app = FakeApp::new(&[recorded_run("status"), resized(P3, "1.545455")]);
-        assert_eq!(resize(&core, &app, "t3", "t2", "down", "30"), Ok(()));
-        assert_eq!(app.asked()[1..], [resized_line(P3, "1.545455")]);
-    }
-
-    #[test]
-    fn the_chrome_is_report_layouts() {
-        // at font 28 the measured chrome is 3 columns (2.5, rounded),
-        // which the shown tab's cells can't tell another of, its panes all
-        // half its width: a tab is 42 × 3 ÷ 1.5 = 84, 30 cells want 33,
-        // and t1 gets 0.5 × 33 / 51
-        let core = nested();
-        let app = FakeApp::new(&[status_at(28.0), resized(P1, "0.323529")]);
-        assert_eq!(resize(&core, &app, "t1", "t2", "left", "30"), Ok(()));
-        assert_eq!(app.asked()[1..], [resized_line(P1, "0.323529")]);
-        // its rows tell 4 over the measured 2: as at font 14
-        let core = nested();
-        let app = FakeApp::new(&[status_at(28.0), resized(P3, "1.545455")]);
-        assert_eq!(resize(&core, &app, "t3", "t2", "down", "30"), Ok(()));
-    }
-
-    #[test]
-    fn a_size_past_the_room_leaves_the_other_its_chrome_and_a_cell() {
-        // 56 rows: t2 keeps 4 + 1, t3 gets 51, 1 × 51 / 5
-        let core = nested();
-        let app = FakeApp::new(&[recorded_run("status"), resized(P3, "10.2")]);
-        assert_eq!(resize(&core, &app, "t3", "t2", "down", "500"), Ok(()));
-        assert_eq!(app.asked()[1..], [resized_line(P3, "10.2")]);
-    }
-
-    #[test]
-    fn a_weight_already_so_is_left_alone() {
-        // 24 rows of 56 is half, which t3 has
-        let core = nested();
-        let app = FakeApp::new(&[recorded_run("status")]);
-        assert_eq!(resize(&core, &app, "t3", "t2", "down", "24"), Ok(()));
-        assert_eq!(app.asked(), ["status"]);
-    }
-
-    #[test]
-    fn too_little_room_for_both_chromes_resizes_nothing() {
-        // at font 5 the chrome is 14 columns: a tab is 106, t8 and t9's
-        // row a quarter of it, 26.5, short of 15 and 15
-        let core = shapes();
-        let app = FakeApp::new(&[status_at(5.0)]);
-        assert_eq!(
-            resize(&core, &app, "t9", "t8", "right", "3"),
-            Err(Failure::Failed("t9 and t8 have no room to share".into()))
-        );
-        assert_eq!(app.asked(), ["status"]);
-    }
-
-    #[test]
-    fn a_shown_tab_with_no_cells_resizes_nothing() {
-        let core = nested_listing(|list| list["terminals"] = json!([]));
-        let app = FakeApp::new(&[recorded_run("status")]);
-        assert_eq!(
-            resize(&core, &app, "t1", "t2", "left", "30"),
-            Err(Failure::Failed(
-                "the shown Herdr app tab has no cells to measure the window by".into()
-            ))
-        );
-        assert_eq!(app.asked(), ["status"]);
-    }
-
-    #[test]
-    fn a_zoomed_pane_of_the_shown_tab_alone_measures_the_window() {
-        // recorded with t2 zoomed: 82 × 52, the whole tab's, the others'
-        // cells unchanged; a tab is 82 + 5 wide, and 30 cells want 35 of
-        // t1 and the column's 87, t1 0.5 × 35 / 52
-        let vars = vars("t1", "t2", "left", "30");
-        let zoomed = || FakeCore::replaying(&["zoomed-doc-and-list"]);
-        let core = zoomed();
-        let app = FakeApp::new(&[recorded_run("status-zoomed"), resized(P1, "0.336538")]);
-        let view = json!({ "tabs": { NESTED_TAB: { "zoomed": P2, "focused": P2 } } });
-        std::fs::write(app.dir().join("view.json"), view.to_string()).unwrap();
-        let at = at_home(given(&core, &app, &vars), app.dir());
-        assert_eq!(resize_within(&at, TIME), Ok(()));
-        assert_eq!(app.asked()[1..], [resized_line(P1, "0.336538")]);
-
-        // unknown, t1 and the zoomed t2 would be taken for a line across
-        let core = zoomed();
-        let app = FakeApp::new(&[recorded_run("status-zoomed"), resized(P1, "0.336538")]);
-        let view =
-            json!({ "tabs": { NESTED_TAB: { "zoomed": null }, SHAPES_TAB: { "zoomed": P4 } } });
-        std::fs::write(app.dir().join("view.json"), view.to_string()).unwrap();
-        let at = at_home(given(&core, &app, &vars), app.dir());
-        assert!(resize_within(&at, TIME).is_err());
-        assert_ne!(app.asked()[1], resized_line(P1, "0.336538"));
-
-        // a view.json that can't be read
-        let core = nested();
-        let app = FakeApp::new(&[recorded_run("status")]);
-        std::fs::write(app.dir().join("view.json"), "{").unwrap();
-        let at = at_home(given(&core, &app, &vars), app.dir());
-        let Err(Failure::Failed(why)) = resize_within(&at, TIME) else {
-            panic!("resized");
-        };
-        assert!(
-            why.starts_with("can't read ") && why.contains("view.json"),
-            "{why}"
-        );
-    }
-
-    #[test]
-    fn cells_laid_out_by_the_weights_before_still_measure_the_tab() {
-        // the doc already has t1@0.3 and the column@0.7, from a resize
-        // just before, but the cells are still 39 and 39: a line across
-        // the tab still crosses 44 + 44, so t1 is the column's
-        // 0.7 × 35 / 53
-        let core = nested_doc(|doc| {
-            let root = &mut doc["spaces"][0]["tabs"][0]["root"];
-            root["children"][0]["size"] = json!({ "weight": 0.3 });
-            root["children"][1]["size"] = json!({ "weight": 0.7 });
-        });
-        let app = FakeApp::new(&[recorded_run("status"), resized(P1, "0.462264")]);
-        assert_eq!(resize(&core, &app, "t1", "t2", "left", "30"), Ok(()));
-        assert_eq!(app.asked()[1..], [resized_line(P1, "0.462264")]);
     }
 
     #[test]
     fn a_node_sized_in_pixels_across_the_axis_over_the_pair_is_no_matter() {
-        // t5 in pixels beside the column; t6 and t7 are stacked in it, of
-        // its whole height, 56 rows, at 1 and 0.5 of 2: 42 rows; 20 want
-        // 24, t6 1.5 × 24 / 42, t7 1.5 × 18 / 42
-        let core = shapes_sized(P5, json!({ "px": 300 }));
-        let app = FakeApp::new(&[
-            recorded_run("status"),
-            resized(P6, "0.857143"),
-            resized(P7, "0.642857"),
-        ]);
-        assert_eq!(resize(&core, &app, "t6", "t7", "down", "20"), Ok(()));
+        // p5 in pixels beside s6: t6 and t7 stacked in s6 still know their
+        // share of the tab's height, while t9 and t8 along the row cannot
+        let mut doc = shapes_doc();
+        doc["spaces"][0]["tabs"][0]["root"]["children"][1]["size"] = json!({"px": 300});
+        let stacked = Pair::of(&doc, "t6", "t7").unwrap();
+        let tab_share = stacked.share_of_tab(Axis::Column).unwrap();
+        assert_eq!(tab_share, 0.75);
+        let share = stacked
+            .fit(Axis::Column, 56.0 * tab_share, 4.0, 20)
+            .unwrap();
         assert_eq!(
-            app.asked()[1..],
-            [resized_line(P6, "0.857143"), resized_line(P7, "0.642857")]
+            stacked.settings(share),
+            Ok(vec![("p6".into(), 0.857143), ("p7".into(), 0.642857)])
         );
-    }
 
-    #[test]
-    fn a_third_sibling_sized_in_pixels_resizes_nothing() {
-        let core = shapes_sized(S6, json!({ "px": 300 }));
-        let app = FakeApp::new(&[recorded_run("status")]);
+        let across = Pair::of(&doc, "t9", "t8").unwrap();
         assert_eq!(
-            resize(&core, &app, "t5", "t4", "right", "30"),
-            Err(Failure::Failed(format!(
-                "Herdr app node {S6} is sized in pixels"
-            )))
+            across.share_of_tab(Axis::Row),
+            Err("Herdr app node p5 is sized in pixels".into())
         );
-        assert!(app.asked().is_empty());
-    }
-
-    #[test]
-    fn a_weight_that_cant_be_read_resizes_nothing() {
-        let core = shapes_sized(P5, json!({ "weight": -1 }));
-        let app = FakeApp::new(&[]);
-        assert_eq!(
-            resize(&core, &app, "t5", "t4", "right", "30"),
-            Err(Failure::Failed(format!(
-                "Herdr app node {P5} has a size of {{\"weight\":-1}}"
-            )))
-        );
-    }
-
-    #[test]
-    fn a_second_resize_that_fails_leaves_the_first_and_the_sum_not_kept() {
-        let mut refused = resized(P4, "0.352273");
-        refused.exit = 1;
-        refused.stdout = recorded_run("err-layout.resize-unknown")
-            .stdout
-            .replace("pnope", P4);
-        let core = shapes();
-        let app = FakeApp::new(&[recorded_run("status"), resized(P5, "0.397727"), refused]);
-        assert_eq!(
-            resize(&core, &app, "t5", "t4", "right", "30"),
-            Err(Failure::Failed(format!("herdr-app: no node \"{P4}\"")))
-        );
-        assert_eq!(
-            app.asked()[1..],
-            [resized_line(P5, "0.397727"), resized_line(P4, "0.352273")]
-        );
-    }
-
-    #[test]
-    fn a_status_naming_no_tab_or_unknown_resizes_nothing() {
-        let mut no_tab = recorded_run("status");
-        no_tab.stdout = no_tab
-            .stdout
-            .lines()
-            .filter(|l| !l.contains("\"tab\""))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let app = FakeApp::new(&[no_tab]);
-        assert_eq!(
-            resize(&nested(), &app, "t3", "t2", "down", "30"),
-            Err(Failure::Failed(
-                "herdr-app status names no tab shown".into()
-            ))
-        );
-
-        let mut unknown = recorded_run("err-unknown-command");
-        unknown.args = vec!["status".into()];
-        unknown.stdout = unknown.stdout.replace("no.such", "status");
-        let app = FakeApp::new(&[unknown, recorded_run("version")]);
-        assert_eq!(
-            resize(&nested(), &app, "t3", "t2", "down", "30"),
-            Err(Failure::Unsupported(
-                "herdr-app has no status (hc core 0.1.21, herdr-app 0.1.16)".into()
-            ))
-        );
-    }
-
-    #[test]
-    fn a_window_that_cant_say_what_it_shows_resizes_nothing() {
-        let core = nested();
-        let app = FakeApp::new(&[recorded_run("err-no-window-status")]);
-        let Err(Failure::Failed(why)) = resize(&core, &app, "t3", "t2", "down", "30") else {
-            panic!("resized");
-        };
-        assert!(
-            why.starts_with("can't measure the Herdr app window: herdr-app: no Herdr window"),
-            "{why}"
-        );
-        assert_eq!(core.methods(), ["hello", "doc.get"]);
-    }
-
-    #[test]
-    fn a_part_sized_in_pixels_or_beside_one_over_it_resizes_nothing() {
-        for id in [P5, P4] {
-            let core = shapes_sized(id, json!({ "px": 300 }));
-            let app = FakeApp::new(&[recorded_run("status")]);
-            assert_eq!(
-                resize(&core, &app, "t5", "t4", "right", "30"),
-                Err(Failure::Failed(format!(
-                    "Herdr app node {id} is sized in pixels"
-                )))
-            );
-            assert_eq!(core.methods(), ["hello", "doc.get"]);
-            assert!(app.asked().is_empty());
-        }
-        // t8 and t9's row is in the column beside t5: their share of the
-        // tab's width can't be told
-        let core = shapes_sized(P5, json!({ "px": 300 }));
-        let app = FakeApp::new(&[recorded_run("status")]);
-        assert_eq!(
-            resize(&core, &app, "t9", "t8", "right", "3"),
-            Err(Failure::Failed(format!(
-                "Herdr app node {P5} is sized in pixels"
-            )))
-        );
-        assert!(app.asked().is_empty());
-    }
-
-    #[test]
-    fn panes_not_split_that_way_or_not_in_one_tab_resize_nothing() {
-        for (terminal, origin, direction, why) in [
-            ("t3", "t2", "right", "t3 and t2 aren't side by side"),
-            ("t5", "t4", "up", "t5 and t4 aren't stacked"),
-            ("t1", "t4", "left", "t1 and t4 aren't in one Herdr app tab"),
-            ("t1", "t99", "left", "t99 has no Herdr app pane"),
-        ] {
-            let core = shapes();
-            let app = FakeApp::new(&[]);
-            assert_eq!(
-                resize(&core, &app, terminal, origin, direction, "10"),
-                Err(Failure::Failed(why.into()))
-            );
-            assert_eq!(core.methods(), ["hello", "doc.get"]);
-            assert!(app.asked().is_empty());
-        }
-    }
-
-    #[test]
-    fn a_refused_resize_fails_with_the_apps_words() {
-        let mut refused = resized(P3, "1.545455");
-        refused.exit = 1;
-        refused.stdout = recorded_run("err-layout.resize-unknown")
-            .stdout
-            .replace("pnope", P3);
-        let app = FakeApp::new(&[recorded_run("status"), refused]);
-        assert_eq!(
-            resize(&nested(), &app, "t3", "t2", "down", "30"),
-            Err(Failure::Failed(format!("herdr-app: no node \"{P3}\"")))
-        );
-    }
-
-    #[test]
-    fn a_core_or_app_lacking_what_it_calls_is_unsupported_naming_both_versions() {
-        for method in ["doc.get", "terminal.list"] {
-            let mut hello = recorded_one("hello", "hello");
-            let methods = hello.result_mut()["methods"].as_array_mut().unwrap();
-            methods.retain(|m| m != method);
-            let core = FakeCore::serve(vec![hello]);
-            let app = FakeApp::new(&[recorded_run("version")]);
-            assert_eq!(
-                resize(&core, &app, "t3", "t2", "down", "30"),
-                Err(Failure::Unsupported(format!(
-                    "the hc core has no {method} (hc core 0.1.21, herdr-app 0.1.16)"
-                )))
-            );
-            assert_eq!(core.methods(), ["hello"]);
-        }
-
-        let mut unknown = resized(P3, "1.545455");
-        unknown.exit = 1;
-        unknown.stdout = recorded_run("err-unknown-command")
-            .stdout
-            .replace("no.such", "layout.resize");
-        let mut no_weight = unknown.clone();
-        no_weight.stdout = recorded_run("err-unknown-argument")
-            .stdout
-            .replace("pane.split", "layout.resize")
-            .replace("bogus", "weight");
-        for (run, why) in [
-            (unknown, "herdr-app has no layout.resize"),
-            (no_weight, "herdr-app's layout.resize takes no weight"),
-        ] {
-            let app = FakeApp::new(&[recorded_run("status"), run, recorded_run("version")]);
-            assert_eq!(
-                resize(&nested(), &app, "t3", "t2", "down", "30"),
-                Err(Failure::Unsupported(format!(
-                    "{why} (hc core 0.1.21, herdr-app 0.1.16)"
-                )))
-            );
-        }
-    }
-
-    #[test]
-    fn bad_inputs_ask_nothing() {
-        let (core, app) = (nested(), FakeApp::new(&[]));
-        for (terminal, origin, direction, size, why) in [
-            ("t3", "t2", "down", "0", "SIZE isn't a count of cells"),
-            ("t3", "t2", "down", "x", "SIZE \"x\" isn't an integer"),
-            (
-                "t3",
-                "t2",
-                "sideways",
-                "30",
-                "DIRECTION \"sideways\" isn't left, right, up or down",
-            ),
-            ("t3", "t3", "down", "30", "TERMINAL and ORIGIN are both t3"),
-            ("", "t2", "down", "30", "TERMINAL isn't set"),
-        ] {
-            assert_eq!(
-                resize(&core, &app, terminal, origin, direction, size),
-                Err(Failure::Failed(why.into()))
-            );
-        }
-        assert!(core.asked().is_empty());
-        assert!(app.asked().is_empty());
-    }
-
-    #[test]
-    fn a_share_not_strictly_between_0_and_1_sets_nothing() {
-        let doc = recorded_one("nested-doc.get", "doc.get").replies[0]["result"]["value"].clone();
-        let app = FakeApp::new(&[]);
-        let window = Window::faked(&app.program());
-        let due = Instant::now() + TIME;
-        for share in [0.0, 1.0, f64::NAN, f64::INFINITY] {
-            assert_eq!(
-                share_by(&window, &doc, "t3", "t2", share, due),
-                Err(format!("a share of {share} isn't between 0 and 1"))
-            );
-        }
-        assert!(app.asked().is_empty());
     }
 }

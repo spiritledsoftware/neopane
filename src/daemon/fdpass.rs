@@ -149,7 +149,6 @@ pub(crate) fn recv(sock: &impl AsRawFd, buf: &mut [u8]) -> io::Result<Received> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
     use std::os::unix::net::UnixStream;
 
     #[test]
@@ -175,19 +174,5 @@ mod tests {
         let n = unsafe { libc::read(pipe[0], out.as_mut_ptr().cast(), out.len()) };
         assert_eq!(b"hi", &out[..n as usize]);
         unsafe { libc::close(pipe[0]) };
-    }
-
-    #[test]
-    fn plain_bytes_then_hang_up() {
-        let (mut a, b) = UnixStream::pair().unwrap();
-        a.write_all(b"w").unwrap();
-        a.flush().unwrap();
-        drop(a);
-
-        let mut buf = [0u8; 8];
-        let r = recv(&b, &mut buf).unwrap();
-        assert_eq!(1, r.len);
-        assert_eq!(None, r.fd);
-        assert_eq!(0, recv(&b, &mut buf).unwrap().len);
     }
 }

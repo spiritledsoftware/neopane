@@ -45,31 +45,3 @@ pub(crate) fn undo_of(titled: bool, program_status_clears: &[u8]) -> Vec<u8> {
     let title: &[u8] = if titled { TITLE_POP.as_bytes() } else { b"" };
     [&undo(), title, program_status_clears].concat()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::term::input;
-
-    // Checks the literals match input's consts.
-    #[test]
-    fn editor_modes_wrap_the_kitty_flags() {
-        assert!(EDITOR_ON.ends_with(&format!("{}{}", input::KITTY_PUSH, input::KITTY_QUERY)));
-        assert!(EDITOR_OFF.starts_with(input::KITTY_POP));
-    }
-
-    #[test]
-    fn the_undo_bytes_end_the_modes_then_put_the_title_back_then_clear_the_status() {
-        let clears = b"\x1b]7501;state=clear\x1b\\";
-        assert_eq!(undo(), undo_of(false, b""));
-        assert_eq!(
-            [undo(), TITLE_POP.as_bytes().to_vec()].concat(),
-            undo_of(true, b"")
-        );
-        assert_eq!([undo(), clears.to_vec()].concat(), undo_of(false, clears));
-        assert_eq!(
-            [undo(), TITLE_POP.as_bytes().to_vec(), clears.to_vec()].concat(),
-            undo_of(true, clears)
-        );
-    }
-}

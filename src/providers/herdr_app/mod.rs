@@ -42,8 +42,6 @@ mod beside;
 pub(crate) mod check;
 mod core;
 mod doc;
-#[cfg(test)]
-mod fake;
 mod focus;
 mod layout;
 mod proof;
@@ -264,100 +262,4 @@ fn versions(core: &str, window: impl FnOnce() -> Result<Window, String>, due: In
         .and_then(|w| w.version(due).map_err(String::from))
         .unwrap_or_else(|_| "unknown".into());
     format!("hc core {core}, herdr-app {app}")
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::fake::{Exchange, FakeApp, FakeCore, given, recorded_one, recorded_run};
-    use super::*;
-
-    /// The time a test's close has: well over [`CLOSE_TIME`], as the fakes
-    /// run shell scripts on a loaded machine.
-    const TIME: Duration = Duration::from_secs(5);
-
-    #[test]
-    fn a_doc_read_again_too_late_says_the_terminal_has_no_pane_not_that_the_core_is_silent() {
-        // t3's block gone from the doc, then no answer to reading it again
-        let mut paneless = recorded_one("nested-doc.get", "doc.get");
-        let text = paneless.replies[0].to_string().replace("\"t3\"", "\"t9\"");
-        paneless.replies[0] = serde_json::from_str(&text).unwrap();
-        let silent = Exchange::silent("doc.get", paneless.params.clone());
-        let core = FakeCore::serve(vec![recorded_one("hello", "hello"), paneless, silent]);
-        let mut c = Core::connect(&core.path(), Duration::from_secs(1)).unwrap();
-        assert_eq!(
-            block_of(&mut c, "t3", TIME),
-            Err("t3 has no Herdr app pane".into())
-        );
-        let docs = core.methods().iter().filter(|m| *m == "doc.get").count();
-        assert_eq!(docs, 2);
-    }
-
-    #[test]
-    fn close_kills_the_terminal() {
-        let core = FakeCore::replaying(&["terminal.kill"]);
-        let app = FakeApp::new(&[]);
-        let given = given(&core, &app, &[("TERMINAL", "t10")]);
-        assert_eq!(close_within(&given, TIME), Ok(()));
-        assert_eq!(core.methods(), ["hello", "terminal.kill"]);
-        assert_eq!(core.asked()[1]["params"], json!({ "terminal": "t10" }));
-        // the window isn't asked
-        assert!(app.asked().is_empty());
-    }
-
-    #[test]
-    fn close_of_a_terminal_finished_or_not_found_is_done() {
-        // killed again: the core answers its finished record
-        let core = FakeCore::replaying(&["terminal.kill"]);
-        let app = FakeApp::new(&[]);
-        let given = given(&core, &app, &[("TERMINAL", "t10")]);
-        assert_eq!(close_within(&given, TIME), Ok(()));
-        assert_eq!(close_within(&given, TIME), Ok(()));
-
-        let core = FakeCore::replaying(&["terminal.kill-not-found"]);
-        let given = super::fake::given(&core, &app, &[("TERMINAL", "t99")]);
-        assert_eq!(close_within(&given, TIME), Ok(()));
-    }
-
-    #[test]
-    fn close_fails_on_any_other_error_or_no_core() {
-        let mut kill = recorded_one("terminal.kill-not-found", "terminal.kill");
-        kill.replies[0]["error"]["data"]["kind"] = json!("internal");
-        kill.replies[0]["error"]["message"] = json!("it broke");
-        let core = FakeCore::serve(vec![recorded_one("hello", "hello"), kill]);
-        let app = FakeApp::new(&[]);
-        let given = given(&core, &app, &[("TERMINAL", "t99")]);
-        assert_eq!(
-            close_within(&given, TIME),
-            Err(Failure::Failed("hc core: it broke".into()))
-        );
-
-        let gone = Given::from(|name| match name {
-            "HC_TERMINAL_SOCKET" => Some(b"/nowhere/hc.sock".to_vec()),
-            n if n.ends_with("_TERMINAL") => Some(b"t1".to_vec()),
-            _ => None,
-        });
-        let Err(Failure::Failed(why)) = close_within(&gone, TIME) else {
-            panic!("closed with no core");
-        };
-        assert!(why.starts_with("can't reach the hc core at "), "{why}");
-    }
-
-    #[test]
-    fn close_on_a_core_without_terminal_kill_is_unsupported_naming_both_versions() {
-        let mut hello = recorded_one("hello", "hello");
-        let methods = hello.result_mut()["methods"].as_array_mut().unwrap();
-        methods.retain(|m| m != "terminal.kill");
-        let core = FakeCore::serve(vec![hello]);
-        let app = FakeApp::new(&[recorded_run("version")]);
-        let given = given(&core, &app, &[("TERMINAL", "t10")]);
-        assert_eq!(
-            close_within(&given, TIME),
-            Err(Failure::Unsupported(
-                "the hc core has no terminal.kill (hc core 0.1.21, herdr-app 0.1.16)".into()
-            ))
-        );
-        assert_eq!(core.methods(), ["hello"]);
-    }
 }

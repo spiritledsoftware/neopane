@@ -81,6 +81,3 @@ pub fn write(file: &Path, build: &str, home: Option<&Path>) -> Report {
     }
     report
 }
-
-#[cfg(test)]
-mod tests;

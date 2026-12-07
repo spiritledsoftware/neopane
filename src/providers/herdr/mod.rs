@@ -36,8 +36,6 @@
 
 mod client;
 mod events;
-#[cfg(test)]
-mod fake;
 mod focus;
 mod layout;
 mod moves;

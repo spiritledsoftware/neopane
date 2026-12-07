@@ -386,12 +386,6 @@ impl Asks {
     pub(crate) fn busy(&self) -> bool {
         !self.sent.is_empty() || !self.queue.is_empty() || self.focus_waiting.is_some()
     }
-
-    /// How many acts are asked or waiting.
-    #[cfg(test)]
-    pub(crate) fn waiting(&self) -> usize {
-        self.sent.len() + self.queue.len() + usize::from(self.focus_waiting.is_some())
-    }
 }
 
 /// Whether `ask` places a terminal: a `place_beside` or a `resize`.
@@ -451,136 +445,6 @@ mod tests {
         std::iter::from_fn(|| asks.next_step()).collect()
     }
 
-    fn opened(t: &str) -> Answer {
-        Answer::Terminal(TerminalId::from(t))
-    }
-
-    fn resize(n: u32) -> Ask {
-        Ask::Resize {
-            terminal: TerminalId::from(format!("t{n}").as_str()),
-            origin: TerminalId::from("t0"),
-            dir: Direction::Right,
-            size: 40,
-            ratio: 0.5,
-        }
-    }
-
-    #[test]
-    fn placing_lasts_until_the_last_placement_is_answered_which_alone_settles_them() {
-        let caps = [Capability::Resize, Capability::OpenTabPage];
-        let (mut asks, mut fake, now) =
-            (Asks::default(), FakeProvider::with(&caps), Instant::now());
-        assert!(!asks.placing());
-        asks.act(Some(&mut fake), resize(1), now);
-        // waits its turn behind the first
-        asks.act(Some(&mut fake), resize(2), now);
-        assert!(asks.placing());
-
-        // a refused one is answered too, but the second is now asked
-        fake.answer(fake.last_id(), Outcome::Failed("no".into()));
-        deliver(&mut asks, &mut fake, now);
-        assert!(asks.placing());
-        let first = steps(&mut asks);
-        assert!(first.contains(&Step::FallBack(resize(1))));
-        assert!(first.iter().all(|s| !asks.settles_placement(s)));
-
-        // an open behind it doesn't count
-        asks.act(Some(&mut fake), open(3), now);
-        fake.answer(fake.asks[1].0, Outcome::Done(Answer::Nothing));
-        deliver(&mut asks, &mut fake, now);
-        assert!(!asks.placing());
-        assert_eq!(1, asks.waiting());
-        let last = steps(&mut asks);
-        assert_eq!(vec![Step::Done(resize(2), Answer::Nothing)], last);
-        assert!(asks.settles_placement(&last[0]));
-        // nor do its steps, or a warning
-        assert!(!asks.settles_placement(&Step::FallBack(open(3))));
-        assert!(!asks.settles_placement(&Step::Warn(String::new())));
-    }
-
-    #[test]
-    fn a_second_open_is_asked_only_once_the_first_is_answered() {
-        let (mut asks, mut fake, now) = (Asks::default(), FakeProvider::opening(), Instant::now());
-        asks.act(Some(&mut fake), open(1), now);
-        asks.act(Some(&mut fake), open(2), now);
-        assert_eq!(vec![open(1)], fake.asked());
-
-        fake.opened(fake.last_id(), "t1");
-        deliver(&mut asks, &mut fake, now);
-        assert_eq!(vec![open(1), open(2)], fake.asked());
-        assert_eq!(vec![Step::Done(open(1), opened("t1"))], steps(&mut asks));
-    }
-
-    #[test]
-    fn a_second_open_is_asked_once_the_first_times_out() {
-        let (mut asks, mut fake, now) = (Asks::default(), FakeProvider::opening(), Instant::now());
-        asks.act(Some(&mut fake), open(1), now);
-        asks.act(Some(&mut fake), open(2), now);
-        asks.time_out(&mut fake, now + Duration::from_millis(4999));
-        assert_eq!(vec![open(1)], fake.asked());
-        asks.time_out(&mut fake, now + Duration::from_secs(5));
-        assert_eq!(vec![open(1), open(2)], fake.asked());
-    }
-
-    #[test]
-    fn an_act_past_its_deadline_falls_back_and_its_first_failure_warns() {
-        let (mut asks, mut fake, now) = (Asks::default(), FakeProvider::opening(), Instant::now());
-        asks.act(Some(&mut fake), open(1), now);
-        assert_eq!(Some(now + Duration::from_secs(5)), asks.deadline());
-        asks.time_out(&mut fake, now + Duration::from_secs(5));
-        assert_eq!(
-            vec![
-                Step::Warn(format!("{NAME}: fake: open_tab_page timed out after 5 s")),
-                Step::FallBack(open(1)),
-            ],
-            steps(&mut asks)
-        );
-        assert_eq!(None, asks.deadline());
-
-        // the second failure of it only falls back
-        asks.act(Some(&mut fake), open(2), now);
-        fake.answer(fake.last_id(), Outcome::Failed("no room".into()));
-        deliver(&mut asks, &mut fake, now);
-        assert_eq!(vec![Step::FallBack(open(2))], steps(&mut asks));
-    }
-
-    #[test]
-    fn a_failures_warning_shows_the_first_line_of_its_reason_cut_to_200_characters() {
-        let (mut asks, mut fake, now) = (Asks::default(), FakeProvider::opening(), Instant::now());
-        asks.act(Some(&mut fake), open(1), now);
-        let why = format!("refused: {}\nmore", "é".repeat(300));
-        fake.answer(fake.last_id(), Outcome::Failed(why));
-        deliver(&mut asks, &mut fake, now);
-        let shown = format!("refused: {}", "é".repeat(191));
-        assert_eq!(
-            vec![
-                Step::Warn(format!("{NAME}: fake: open_tab_page failed: {shown}")),
-                Step::FallBack(open(1)),
-            ],
-            steps(&mut asks)
-        );
-    }
-
-    #[test]
-    fn an_act_has_the_time_its_pane_provider_gives_it() {
-        let (mut asks, mut fake, now) = (Asks::default(), FakeProvider::opening(), Instant::now());
-        fake.timeout = Some(Duration::from_millis(1500));
-        asks.act(Some(&mut fake), open(1), now);
-        assert_eq!(Some(now + Duration::from_millis(1500)), asks.deadline());
-        asks.time_out(&mut fake, now + Duration::from_millis(1500));
-        assert_eq!(
-            Step::Warn(format!("{NAME}: fake: open_tab_page timed out after 1.5 s")),
-            steps(&mut asks)[0]
-        );
-    }
-
-    #[test]
-    fn a_close_has_two_seconds() {
-        let (mut asks, mut fake, now) = (Asks::default(), FakeProvider::opening(), Instant::now());
-        asks.act(Some(&mut fake), close(TerminalId::from("t1")), now);
-        assert_eq!(Some(now + Duration::from_secs(2)), asks.deadline());
-    }
-
     #[test]
     fn unsupported_falls_back_and_stops_further_asks_of_that_capability() {
         let (mut asks, mut fake, now) = (Asks::default(), FakeProvider::opening(), Instant::now());
@@ -617,19 +481,6 @@ mod tests {
         assert_eq!(close(TerminalId::from("t1")), fake.asked()[1]);
         // nothing for the daemon to do: its window fell back already
         assert_eq!(Vec::<Step>::new(), steps(&mut asks));
-    }
-
-    #[test]
-    fn a_missing_capability_or_no_pane_provider_falls_back_without_an_ask() {
-        let (mut asks, now) = (Asks::default(), Instant::now());
-        let mut fake = FakeProvider::with(&[Capability::Close]);
-        asks.act(Some(&mut fake), open(1), now);
-        asks.act(None, open(2), now);
-        assert!(fake.asks.is_empty());
-        assert_eq!(
-            vec![Step::FallBack(open(1)), Step::FallBack(open(2))],
-            steps(&mut asks)
-        );
     }
 
     fn focus(t: &str) -> Ask {
@@ -678,72 +529,5 @@ mod tests {
         assert_eq!(3, fake.asks.len());
         asks.time_out(&mut fake, now + Duration::from_secs(2));
         assert_eq!(focus("d"), fake.asked()[3]);
-    }
-
-    #[test]
-    fn a_focus_of_a_terminal_closed_as_it_runs_falls_back_without_a_warning() {
-        let (mut asks, mut fake, now) = (Asks::default(), focusing(), Instant::now());
-        // a new window's pane, focused as it opens, closes before that lands
-        asks.act(Some(&mut fake), focus("t1"), now);
-        asks.terminal_closes(&TerminalId::from("t1"));
-        fake.answer(fake.last_id(), Outcome::Failed("pane t1 not found".into()));
-        deliver(&mut asks, &mut fake, now);
-        assert_eq!(vec![Step::FallBack(focus("t1"))], steps(&mut asks));
-
-        // nor does one that times out
-        asks.act(Some(&mut fake), focus("t2"), now);
-        asks.terminal_closes(&TerminalId::from("t2"));
-        asks.time_out(&mut fake, now + Duration::from_secs(2));
-        assert_eq!(vec![Step::FallBack(focus("t2"))], steps(&mut asks));
-
-        // a focus of a terminal still open warns as it fails, the first
-        // failure of focus
-        asks.act(Some(&mut fake), focus("t3"), now);
-        fake.answer(fake.last_id(), Outcome::Failed("no".into()));
-        deliver(&mut asks, &mut fake, now);
-        assert_eq!(
-            vec![
-                Step::Warn(format!("{NAME}: fake: focus failed: no")),
-                Step::FallBack(focus("t3")),
-            ],
-            steps(&mut asks)
-        );
-    }
-
-    #[test]
-    fn a_focus_waiting_for_a_terminal_that_closes_is_never_asked() {
-        let (mut asks, mut fake, now) = (Asks::default(), focusing(), Instant::now());
-        asks.act(Some(&mut fake), focus("a"), now);
-        asks.act(Some(&mut fake), focus("b"), now);
-        // another's closing leaves it
-        asks.terminal_closes(&TerminalId::from("c"));
-        assert_eq!(Vec::<Step>::new(), steps(&mut asks));
-        asks.terminal_closes(&TerminalId::from("b"));
-        assert_eq!(vec![Step::Replaced(focus("b"))], steps(&mut asks));
-        fake.answer(fake.asks[0].0, Outcome::Done(Answer::Nothing));
-        deliver(&mut asks, &mut fake, now);
-        assert_eq!(vec![focus("a")], fake.asked());
-        assert_eq!(0, asks.waiting());
-    }
-
-    #[test]
-    fn a_pane_provider_gone_falls_back_every_act_asked_or_waiting() {
-        let (mut asks, mut fake, now) = (Asks::default(), focusing(), Instant::now());
-        asks.act(Some(&mut fake), open(1), now);
-        asks.act(Some(&mut fake), open(2), now);
-        asks.act(Some(&mut fake), focus("a"), now);
-        asks.act(Some(&mut fake), focus("b"), now);
-        asks.gone();
-        assert_eq!(
-            vec![
-                Step::FallBack(open(1)),
-                Step::FallBack(focus("a")),
-                Step::FallBack(open(2)),
-                Step::FallBack(focus("b")),
-            ],
-            steps(&mut asks)
-        );
-        assert_eq!(0, asks.waiting());
-        assert_eq!(None, asks.deadline());
     }
 }

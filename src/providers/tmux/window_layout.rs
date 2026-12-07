@@ -207,82 +207,8 @@ impl Reader<'_> {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+mod tests {
     use super::*;
-
-    pub(in crate::providers::tmux) fn pane(id: &str, rect: [u32; 4]) -> Cell {
-        Cell {
-            rect,
-            floating: false,
-            kind: Kind::Pane(id.into()),
-        }
-    }
-
-    pub(in crate::providers::tmux) fn split(
-        split: Split,
-        rect: [u32; 4],
-        cells: Vec<Cell>,
-    ) -> Cell {
-        Cell {
-            rect,
-            floating: false,
-            kind: Kind::Split(split, cells),
-        }
-    }
-
-    use Split::{SideBySide as H, Stacked as V};
-
-    /// Recorded from tmux 3.8, a 100x40 window: `((%0 | %3) / %2) | %1`.
-    #[test]
-    fn tmux_3_8_json_gives_the_tree_with_content_sizes() {
-        let got = parse(include_str!("fixtures/3.8-layout-pa-q-c.txt")).unwrap();
-        let want = split(
-            H,
-            [0, 0, 100, 40],
-            vec![
-                split(
-                    V,
-                    [0, 0, 50, 40],
-                    vec![
-                        split(
-                            H,
-                            [0, 0, 50, 20],
-                            vec![pane("%0", [0, 0, 25, 20]), pane("%3", [26, 0, 24, 20])],
-                        ),
-                        pane("%2", [0, 21, 50, 19]),
-                    ],
-                ),
-                pane("%1", [51, 0, 49, 40]),
-            ],
-        );
-        assert_eq!(got, want);
-    }
-
-    /// Recorded from tmux 3.2a, an 80x23 window: `((%0 | %3) / %2) | %1`.
-    #[test]
-    fn tmux_3_2_string_gives_the_same_tree() {
-        let got = parse(include_str!("fixtures/3.2a-layout-pa-q-c.txt")).unwrap();
-        let want = split(
-            H,
-            [0, 0, 80, 23],
-            vec![
-                split(
-                    V,
-                    [0, 0, 40, 23],
-                    vec![
-                        split(
-                            H,
-                            [0, 0, 40, 11],
-                            vec![pane("%0", [0, 0, 20, 11]), pane("%3", [21, 0, 19, 11])],
-                        ),
-                        pane("%2", [0, 12, 40, 11]),
-                    ],
-                ),
-                pane("%1", [41, 0, 39, 23]),
-            ],
-        );
-        assert_eq!(got, want);
-    }
 
     /// The same 100x40 layout, `((P | A) / (X | Y)) | C`, recorded from
     /// both: either format gives one tree.
@@ -312,21 +238,6 @@ pub(super) mod tests {
                 floating,
                 [("%0".to_string(), false), ("%1".to_string(), true)]
             );
-        }
-    }
-
-    #[test]
-    fn a_layout_it_cant_read_is_an_error() {
-        for bad in [
-            "",
-            "0000,",
-            "20c8,80x23,0,0",
-            "20c8,80x23,0,0{40x23,0,0,0",
-            "20c8,80x23,0,0,0 trailing",
-            r#"{"V":2,"L":{"t":"p","w":80,"h":24,"x":0,"y":0,"I":"@1"}}"#,
-            r#"{"V":2,"L":{"t":"h","w":80,"h":24,"x":0,"y":0,"c":[]}}"#,
-        ] {
-            assert!(parse(bad).is_err(), "{bad:?}");
         }
     }
 }

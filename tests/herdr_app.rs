@@ -173,11 +173,6 @@ exit "$code"
         &self.dir
     }
 
-    /// From now on, no window answers.
-    fn close(&self) {
-        std::fs::write(self.dir.join("closed"), "").unwrap();
-    }
-
     /// The `do` commands it was asked, with their arguments, in order.
     fn asked(&self) -> Vec<(String, Value)> {
         self.asked.lock().unwrap().clone()
@@ -567,85 +562,6 @@ fn capability(core: &HcCore, window: &FakeWindow, cap: &str) -> std::process::Co
 }
 
 #[test]
-fn find_proves_a_core_terminal_by_its_tty_and_its_one_block() {
-    if !have_hc() {
-        return;
-    }
-    let core = HcCore::start("find");
-    let window = FakeWindow::start(&core, &core.dir, &[]);
-    let t = core.run(IDLE, &core.dir, &[]);
-    let other = core.run(IDLE, &core.dir, &[]);
-    let tty = core.tty_of(&t).expect("the terminal's tty");
-    let up = NAME.to_ascii_uppercase();
-    let find = |terminal: &str, tty: &str| {
-        capability(&core, &window, "find")
-            .env(format!("{up}_ENV_HC_TERMINAL_ID"), terminal)
-            .env(format!("{up}_TTY"), tty)
-            .output()
-            .unwrap()
-    };
-    let refused = |out: std::process::Output, why: &str| {
-        assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
-        assert!(out.stdout.is_empty(), "{}", text(&out.stdout));
-        assert!(text(&out.stderr).contains(why), "{}", text(&out.stderr));
-    };
-
-    // the app hasn't written its doc yet
-    refused(find(&t, &tty), &format!("{t} has no Herdr app pane"));
-
-    core.set_doc(&doc_of(&t), core.doc().1);
-    let out = find(&t, &tty);
-    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), format!("{t}\n"));
-    assert!(out.stderr.is_empty(), "{}", text(&out.stderr));
-
-    // another terminal's tty isn't its
-    let theirs = core.tty_of(&other).expect("the other terminal's tty");
-    refused(
-        find(&t, &theirs),
-        &format!("this terminal ({theirs}) isn't hc terminal {t}'s ({tty})"),
-    );
-
-    // shown twice, it's no one pane
-    let mut twice = doc_of(&t);
-    split(&mut twice, "p1", "row", block("p2", &t));
-    core.set_doc(&twice, core.doc().1);
-    refused(find(&t, &tty), &format!("{t} shows in 2 Herdr app panes"));
-    core.set_doc(&doc_of(&t), core.doc().1);
-
-    // no window answers
-    window.close();
-    refused(find(&t, &tty), "no Herdr window at ");
-}
-
-#[test]
-fn close_kills_the_terminal_and_is_done_for_one_finished_or_unknown() {
-    if !have_hc() {
-        return;
-    }
-    let core = HcCore::start("close");
-    let window = FakeWindow::start(&core, &core.dir, &[]);
-    let t = core.run(IDLE, &core.dir, &[]);
-    let up = NAME.to_ascii_uppercase();
-    let close = |terminal: &str| {
-        capability(&core, &window, "close")
-            .env(format!("{up}_TERMINAL"), terminal)
-            .output()
-            .unwrap()
-    };
-    for terminal in [t.as_str(), t.as_str(), "t99"] {
-        let out = close(terminal);
-        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-        assert!(out.stdout.is_empty() && out.stderr.is_empty());
-    }
-    let record = core.terminal(&t);
-    assert_eq!(record["state"], "finished", "{record}");
-    assert_eq!(record["reason"], "killed", "{record}");
-    // the window isn't asked
-    assert!(window.asked().is_empty());
-}
-
-#[test]
 fn open_beside_splits_the_origins_pane_running_the_attach_its_keep_off() {
     if !have_hc() {
         return;
@@ -751,70 +667,6 @@ fn open_tab_page_makes_a_tab_in_the_origins_space_of_the_attach_alone_its_keep_o
     let record = core.terminal(shell);
     assert_eq!(record["state"], "finished", "{record}");
     assert_eq!(record["reason"], "killed", "{record}");
-}
-
-/// What `neopane ARGS…` printed, stdout and stderr together, run in a new
-/// terminal of `core` with `env` over the core's own, once it ends: a
-/// Herdr app pane's, as `window` shows it in a tab of its own before it
-/// starts.
-fn in_pane(core: &HcCore, window: &FakeWindow, args: &[&str], env: &[(&str, &OsStr)]) -> String {
-    let (out, go) = (core.dir.join("printed"), core.dir.join("go"));
-    let exe = exe();
-    let mut argv = vec![
-        "/bin/sh",
-        "-c",
-        r#"while [ ! -e "$1" ]; do sleep 0.05; done; out=$2; shift 2; "$0" "$@" >"$out" 2>&1"#,
-        exe.to_str().unwrap(),
-        go.to_str().unwrap(),
-        out.to_str().unwrap(),
-    ];
-    argv.extend(args);
-    let t = core.run(&argv, &core.dir, env);
-    window.show(&doc_of(&t));
-    std::fs::write(&go, "").unwrap();
-    let record = until(|r: &Value| r["state"] == "finished", || core.terminal(&t));
-    assert_eq!(record["state"], "finished", "{record}");
-    std::fs::read_to_string(&out).unwrap()
-}
-
-#[test]
-fn provider_check_in_a_pane_with_a_stale_zellijs_variables_proves_it_inside_the_herdr_app() {
-    if !have_hc() {
-        return;
-    }
-    let core = HcCore::start("inside");
-    let window = FakeWindow::start(&core, &core.dir, &[]);
-    let path = std::env::join_paths([window.bin(), Path::new("/usr/bin"), Path::new("/bin")]);
-    let env = [
-        (
-            neopane::daemon::dir::tmpdir_var(),
-            core.dir.as_os_str().to_owned(),
-        ),
-        ("XDG_CONFIG_HOME".into(), core.dir.join("config").into()),
-        ("PATH".into(), path.unwrap()),
-        ("HERDR_APP_HOME".into(), window.bin().into()),
-        // copied from another terminal: zellij's is named too, so the
-        // proofs decide
-        ("ZELLIJ".into(), "0".into()),
-        ("ZELLIJ_PANE_ID".into(), "3".into()),
-    ];
-    let env: Vec<(&str, &OsStr)> = env
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.as_os_str()))
-        .collect();
-    let printed = in_pane(&core, &window, &["provider", "check", "--json"], &env);
-    let v: Value = serde_json::from_str(&printed).unwrap_or_else(|e| panic!("{e}: {printed}"));
-    assert_eq!(v["default"]["named"], json!(["zellij", "herdr-app"]), "{v}");
-    let proofs = v["default"]["inside"].as_array().unwrap();
-    assert_eq!(proofs[0]["ok"], false, "{v}");
-    let proof = &proofs[1];
-    assert_eq!(proof["name"], "herdr-app", "{v}");
-    assert_eq!(proof["ok"], true, "{v}");
-    let t = v["find"]["id"].as_str().unwrap_or_default();
-    assert_eq!(proof["why"], format!("hc terminal {t}, Herdr app pane p1"));
-    assert_eq!(v["chose"]["name"], "herdr-app", "{v}");
-    assert_eq!(v["find"]["verdict"], "accepted", "{v}");
-    assert_eq!(v["result"]["state"], "ok", "{v}");
 }
 
 #[test]

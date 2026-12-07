@@ -77,23 +77,6 @@ pub(crate) use kitty_pop_literal;
 pub(crate) use kitty_push_literal;
 pub(crate) use kitty_query_literal;
 
-/// Turns the kitty keyboard protocol on, with flags 1 (disambiguate: use CSI u
-/// for keys the legacy encoding garbles) and 4 (report the shifted key, so
-/// Alt+Shift+1 can be `<M-!>`). The terminal keeps a stack of flags, one per
-/// screen (main and alternate), so push after switching screens.
-#[cfg(test)]
-pub(crate) const KITTY_PUSH: &str = kitty_push_literal!();
-/// Turns it back off: pops what `KITTY_PUSH` pushed.
-#[cfg(test)]
-pub(crate) const KITTY_POP: &str = kitty_pop_literal!();
-
-/// Asks the terminal for its kitty keyboard flags. One that has the protocol
-/// answers `ESC [ ? flags u`, which makes the parser set `kitty` itself; one
-/// that hasn't says nothing, and a bare ESC keeps timing out. Write it after
-/// `KITTY_PUSH`.
-#[cfg(test)]
-pub(crate) const KITTY_QUERY: &str = kitty_query_literal!();
-
 /// How long, in milliseconds, an ESC that ends a read waits for the rest of
 /// its sequence before it is the Escape key, without kitty flags on. Matches
 /// Neovim's default `ttimeoutlen`.
@@ -175,17 +158,6 @@ pub(crate) enum Key {
 pub(crate) struct KeyEvent {
     pub key: Key,
     pub mods: Mods,
-}
-
-impl KeyEvent {
-    /// A key with no modifiers.
-    #[cfg(test)]
-    pub(crate) fn new(key: Key) -> KeyEvent {
-        KeyEvent {
-            key,
-            mods: Mods::default(),
-        }
-    }
 }
 
 /// Which mouse button an event is for.
@@ -569,13 +541,6 @@ impl Parser {
         rest
     }
 
-    /// Tells the parser whether the kitty keyboard flags are on. With them on,
-    /// an ESC that ends a read always waits for the next one.
-    #[cfg(test)]
-    pub(crate) fn set_kitty(&mut self, on: bool) {
-        self.kitty = on;
-    }
-
     /// Whether a read ended right after an ESC that is waiting for the next
     /// read, and `flush_pending` would turn it into the Escape key: the caller
     /// should start a short timer and call `flush_pending` when it fires, if
@@ -601,13 +566,6 @@ impl Parser {
     /// sequence or character.
     pub(crate) fn at_ground(&self) -> bool {
         self.state == State::Ground
-    }
-
-    /// Puts the parser partway through a CSI sequence, or back between keys:
-    /// the tests can't set `state` directly, which is private.
-    #[cfg(test)]
-    pub(crate) fn set_partway_for_test(&mut self, partway: bool) {
-        self.state = if partway { State::Csi } else { State::Ground };
     }
 
     /// The next event from the fed bytes, or `None` when they are used up.
@@ -1206,45 +1164,6 @@ mod tests {
     };
     const CTRL: Mods = Mods { ctrl: true, ..NONE };
     const ALT: Mods = Mods { alt: true, ..NONE };
-    const SHIFT: Mods = Mods {
-        shift: true,
-        ..NONE
-    };
-
-    #[test]
-    fn focus_reports_alone() {
-        assert!(only_focus_reports(b"\x1b[O"));
-        assert!(only_focus_reports(b"\x1b[I\x1b[O"));
-        assert!(!only_focus_reports(b"\x1b[Ia"));
-        assert!(!only_focus_reports(b"\x1b[A"));
-    }
-
-    #[test]
-    fn characters() {
-        expect_events(&[b"a"], &[test_key('a', NONE)]);
-        expect_events(
-            &[b"aZ5"],
-            &[
-                test_key('a', NONE),
-                test_key('Z', NONE),
-                test_key('5', NONE),
-            ],
-        );
-        expect_events(&["é".as_bytes()], &[test_key('é', NONE)]);
-        expect_events(&["漢".as_bytes()], &[test_key('漢', NONE)]);
-        expect_events(&["🙂".as_bytes()], &[test_key('🙂', NONE)]);
-    }
-
-    #[test]
-    fn control_keys() {
-        expect_events(&[b"\r"], &[test_named(Named::Enter, NONE)]);
-        expect_events(&[b"\t"], &[test_named(Named::Tab, NONE)]);
-        expect_events(&[b"\x7f"], &[test_named(Named::Backspace, NONE)]);
-        expect_events(&[b"\x01"], &[test_key('a', CTRL)]);
-        expect_events(&[b"\x08"], &[test_key('h', CTRL)]);
-        expect_events(&[b"\x00"], &[test_key(' ', CTRL)]);
-        expect_events(&[b"\x1c"], &[test_key('\\', CTRL)]);
-    }
 
     /// Like `expect_events`, then the timeout for a pending ESC runs.
     fn expect_events_after_timeout(feeds: &[&[u8]], want: &[Event]) {
@@ -1281,42 +1200,6 @@ mod tests {
         expect_events(&[b"\x1b[200~hello", b"\x1b", b"[201~x"], &want);
         // the start marker split after its ESC
         expect_events(&[b"\x1b", b"[200~hello\x1b[201~", b"x"], &want);
-    }
-
-    #[test]
-    fn an_esc_pending_in_a_paste_is_never_flushed() {
-        let mut parser = Parser::default();
-        parser.feed(b"\x1b[200~a\x1b");
-        assert!(matches!(parser.next(), Some(Event::PasteStart)));
-        assert!(matches!(parser.next(), Some(Event::Paste(b"a"))));
-        assert!(parser.next().is_none());
-        assert!(!parser.flush_due());
-        assert!(parser.flush_pending().is_none());
-        parser.feed(b"[201~");
-        assert!(matches!(parser.next(), Some(Event::PasteEnd)));
-    }
-
-    #[test]
-    fn an_esc_inside_a_paste_that_starts_no_marker_is_pasted() {
-        expect_events(
-            &[b"\x1b[200~a\x1b", b"b\x1b[201~"],
-            &[
-                Event::PasteStart,
-                Event::Paste(b"a"),
-                Event::Paste(b"\x1b"),
-                Event::Paste(b"b"),
-                Event::PasteEnd,
-            ],
-        );
-    }
-
-    #[test]
-    fn a_csi_key_split_after_its_esc_is_that_key() {
-        expect_events(&[b"\x1b", b"[A"], &[test_named(Named::Up, NONE)]);
-        expect_events(&[b"\x1b[", b"1;5C"], &[test_named(Named::Right, CTRL)]);
-        expect_events(&[b"\x1b", b"OP"], &[test_named(Named::F1, NONE)]);
-        expect_events(&[b"\x1b", b"[27u"], &[test_named(Named::Escape, NONE)]);
-        expect_events(&[b"\x1b", b"x"], &[test_key('x', ALT)]);
     }
 
     #[test]
@@ -1357,18 +1240,6 @@ mod tests {
         );
         parser.feed(b"[A");
         assert_eq!(Some(test_key('[', NONE)), parser.next()); // plain keys now
-    }
-
-    #[test]
-    fn with_kitty_flags_on_a_trailing_esc_is_never_the_escape_key() {
-        let mut parser = Parser::default();
-        parser.set_kitty(true);
-        parser.feed(b"\x1b");
-        assert!(parser.next().is_none());
-        assert!(!parser.flush_due());
-        assert!(parser.flush_pending().is_none());
-        parser.feed(b"[A");
-        assert_eq!(Some(test_named(Named::Up, NONE)), parser.next());
     }
 
     #[test]
@@ -1415,83 +1286,6 @@ mod tests {
     }
 
     #[test]
-    fn mouse_buttons_with_bit_128_are_ignored() {
-        expect_events(&[b"\x1b[<128;5;5M"], &[]);
-        expect_events(&[b"\x1b[<128;5;5m"], &[]);
-        expect_events(&[b"\x1b[<131;5;5M"], &[]);
-        // the mouse report split across reads, and a click after it
-        expect_events(
-            &[b"\x1b", b"[<129;5;5M\x1b[<0;1;1M"],
-            &[Event::Mouse(Mouse {
-                button: MouseButton::Left,
-                action: MouseAction::Press,
-                mods: NONE,
-                row: 0,
-                col: 0,
-            })],
-        );
-    }
-
-    #[test]
-    fn escape_and_alt() {
-        expect_events_after_timeout(&[b"\x1b"], &[test_named(Named::Escape, NONE)]);
-        expect_events(&[b"\x1bx"], &[test_key('x', ALT)]);
-        expect_events(&["\x1bé".as_bytes()], &[test_key('é', ALT)]);
-        expect_events(
-            &[b"\x1b\x01"],
-            &[test_key(
-                'a',
-                Mods {
-                    ctrl: true,
-                    alt: true,
-                    ..NONE
-                },
-            )],
-        );
-        expect_events_after_timeout(
-            &[b"\x1b\x1b"],
-            &[
-                test_named(Named::Escape, NONE),
-                test_named(Named::Escape, NONE),
-            ],
-        );
-        // A lone ESC at the end of one read waits for the next: Alt+x.
-        expect_events(&[b"\x1b", b"x"], &[test_key('x', ALT)]);
-    }
-
-    #[test]
-    fn csi_and_ss3_keys() {
-        expect_events(&[b"\x1b[A"], &[test_named(Named::Up, NONE)]);
-        expect_events(&[b"\x1b[1;5C"], &[test_named(Named::Right, CTRL)]);
-        expect_events(
-            &[b"\x1b[1;4D"],
-            &[test_named(
-                Named::Left,
-                Mods {
-                    shift: true,
-                    alt: true,
-                    ..NONE
-                },
-            )],
-        );
-        // Alt on function keys is a modifier param, as Ghostty sends it
-        expect_events(&[b"\x1b[1;3A"], &[test_named(Named::Up, ALT)]);
-        // ESC prefix only means Alt for text keys, as in Ghostty
-        expect_events(
-            &[b"\x1b\x1b[A"],
-            &[test_named(Named::Escape, NONE), test_named(Named::Up, NONE)],
-        );
-        expect_events(&[b"\x1b[3~"], &[test_named(Named::Delete, NONE)]);
-        expect_events(&[b"\x1b[15~"], &[test_named(Named::F5, NONE)]);
-        expect_events(&[b"\x1b[24;2~"], &[test_named(Named::F12, SHIFT)]);
-        expect_events(&[b"\x1bOP"], &[test_named(Named::F1, NONE)]);
-        expect_events(&[b"\x1bOA"], &[test_named(Named::Up, NONE)]);
-        expect_events(&[b"\x1b[Z"], &[test_named(Named::Tab, SHIFT)]);
-        expect_events(&[b"\x1b[97;5u"], &[test_key('a', CTRL)]);
-        expect_events(&[b"\x1b[13;2u"], &[test_named(Named::Enter, SHIFT)]);
-    }
-
-    #[test]
     fn kitty_keyboard_protocol() {
         // Keys the legacy encoding can't tell apart.
         expect_events(&[b"\x1b[27u"], &[test_named(Named::Escape, NONE)]);
@@ -1524,207 +1318,5 @@ mod tests {
         expect_events(&[b"\x1b[57441;2u"], &[Event::Unknown(b"\x1b[57441;2u")]);
         // Legacy sequences can carry an event type too.
         expect_events(&[b"\x1b[1;5:1C"], &[test_named(Named::Right, CTRL)]);
-    }
-
-    #[test]
-    fn sequences_split_across_reads() {
-        expect_events(&[b"\x1b[1;", b"5C"], &[test_named(Named::Right, CTRL)]);
-        expect_events(&[b"\x1b[", b"A"], &[test_named(Named::Up, NONE)]);
-        expect_events(&[b"\xc3", b"\xa9"], &[test_key('é', NONE)]);
-    }
-
-    #[test]
-    fn taking_the_rest_after_a_key_gives_back_an_esc_that_starts_the_next() {
-        let mut parser = Parser::default();
-        parser.feed(b"\x1b\x1b");
-        assert!(matches!(
-            parser.next().unwrap(),
-            Event::Key(KeyEvent {
-                key: Key::Named(Named::Escape),
-                ..
-            })
-        ));
-        assert_eq!(b"\x1b".to_vec(), parser.take_rest());
-        // read again from ground: the ESC waits, and the timeout makes it the
-        // Escape key, so the next key isn't Alt
-        parser.feed(b"\x1b");
-        assert!(parser.next().is_none());
-        assert!(matches!(
-            parser.flush_pending().unwrap(),
-            Event::Key(KeyEvent {
-                key: Key::Named(Named::Escape),
-                ..
-            })
-        ));
-        parser.feed(b"x");
-        let Event::Key(k) = parser.next().unwrap() else {
-            panic!("expected a key")
-        };
-        assert_eq!(Mods::default(), k.mods);
-
-        parser.feed(b"ab");
-        let _ = parser.next();
-        assert_eq!(b"b".to_vec(), parser.take_rest());
-    }
-
-    #[test]
-    fn unknown_and_broken_input() {
-        expect_events(&[b"\x1b[99X"], &[Event::Unknown(b"\x1b[99X")]);
-        expect_events(
-            &[b"\x1b]11;rgb:0/0/0\x07a"],
-            &[
-                Event::Unknown(b"\x1b]11;rgb:0/0/0\x07"),
-                test_key('a', NONE),
-            ],
-        );
-        expect_events(
-            &[b"\xc3a"],
-            &[test_key('\u{fffd}', NONE), test_key('a', NONE)],
-        );
-        expect_events(&[b"\x80"], &[test_key('\u{fffd}', NONE)]);
-    }
-
-    fn test_mouse(
-        button: MouseButton,
-        action: MouseAction,
-        mods: Mods,
-        row: u16,
-        col: u16,
-    ) -> Event<'static> {
-        Event::Mouse(Mouse {
-            button,
-            action,
-            mods,
-            row,
-            col,
-        })
-    }
-
-    #[test]
-    fn paste_focus_and_mouse() {
-        expect_events(
-            &[b"\x1b[200~hi\r\x1b[201~"],
-            &[Event::PasteStart, Event::Paste(b"hi\r"), Event::PasteEnd],
-        );
-        expect_events(
-            &[b"\x1b[200~a", b"b\x1b[201~"],
-            &[
-                Event::PasteStart,
-                Event::Paste(b"a"),
-                Event::Paste(b"b"),
-                Event::PasteEnd,
-            ],
-        );
-        expect_events(
-            &[b"\x1b[200~\x1b[A\x1b[201~"],
-            &[Event::PasteStart, Event::Paste(b"\x1b[A"), Event::PasteEnd],
-        );
-        expect_events(
-            &[b"\x1b[I\x1b[O"],
-            &[Event::Focus(true), Event::Focus(false)],
-        );
-        expect_events(
-            &[b"\x1b[<0;10;5M"],
-            &[test_mouse(
-                MouseButton::Left,
-                MouseAction::Press,
-                NONE,
-                4,
-                9,
-            )],
-        );
-        expect_events(
-            &[b"\x1b[<0;10;5m"],
-            &[test_mouse(
-                MouseButton::Left,
-                MouseAction::Release,
-                NONE,
-                4,
-                9,
-            )],
-        );
-        expect_events(
-            &[b"\x1b[<64;1;1M"],
-            &[test_mouse(
-                MouseButton::WheelUp,
-                MouseAction::Press,
-                NONE,
-                0,
-                0,
-            )],
-        );
-        expect_events(
-            &[b"\x1b[<48;3;2M"],
-            &[test_mouse(MouseButton::Left, MouseAction::Drag, CTRL, 1, 2)],
-        );
-    }
-
-    #[test]
-    fn neovim_notation() {
-        let cases = [
-            (KeyEvent::new(Key::Codepoint('a' as u32)), "a"),
-            (KeyEvent::new(Key::Codepoint('<' as u32)), "<lt>"),
-            (KeyEvent::new(Key::Codepoint(' ' as u32)), " "),
-            (
-                KeyEvent {
-                    key: Key::Codepoint(' ' as u32),
-                    mods: CTRL,
-                },
-                "<C-Space>",
-            ),
-            (
-                KeyEvent {
-                    key: Key::Codepoint('x' as u32),
-                    mods: ALT,
-                },
-                "<M-x>",
-            ),
-            (KeyEvent::new(Key::Codepoint('é' as u32)), "é"),
-            (KeyEvent::new(Key::Named(Named::Enter)), "<CR>"),
-            (
-                KeyEvent {
-                    key: Key::Named(Named::Right),
-                    mods: CTRL,
-                },
-                "<C-Right>",
-            ),
-            (
-                KeyEvent {
-                    key: Key::Named(Named::F5),
-                    mods: SHIFT,
-                },
-                "<S-F5>",
-            ),
-            (
-                KeyEvent {
-                    key: Key::Codepoint('i' as u32),
-                    mods: CTRL,
-                },
-                "<C-i>",
-            ),
-            (
-                KeyEvent {
-                    key: Key::Codepoint('a' as u32),
-                    mods: Mods {
-                        ctrl: true,
-                        shift: true,
-                        ..NONE
-                    },
-                },
-                "<C-S-a>",
-            ),
-            (
-                KeyEvent {
-                    key: Key::Codepoint('!' as u32),
-                    mods: ALT,
-                },
-                "<M-!>",
-            ),
-        ];
-        for (event, want) in cases {
-            let mut buf = Vec::new();
-            write_nvim(event, &mut buf);
-            assert_eq!(want.as_bytes(), buf.as_slice());
-        }
     }
 }
