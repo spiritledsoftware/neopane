@@ -187,10 +187,6 @@ pub(crate) struct Daemon {
     /// the built-in default.
     #[cfg(test)]
     pub test_choose: Option<TestChoose>,
-    /// What tests have the built-in default's choice come to, in place of
-    /// the pane provider it names.
-    #[cfg(test)]
-    pub test_of_default: Option<TestOfDefault>,
     /// What the first self-attach chose, before Neovim started, for `start`.
     pub first_choice: Option<crate::providers::choose::Chosen>,
     /// The config the first self-attach started running, before Neovim
@@ -213,11 +209,6 @@ pub(crate) struct Daemon {
 /// What a test has a self-attach choose, given its hello.
 #[cfg(test)]
 pub(crate) type TestChoose = Box<dyn FnMut(&pane::AttachHello) -> crate::providers::choose::Chosen>;
-
-/// What a test has the built-in default's choice come to.
-#[cfg(test)]
-pub(crate) type TestOfDefault =
-    Box<dyn FnMut(&crate::config::Choice) -> crate::providers::choose::Chosen>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StopReason {
@@ -464,8 +455,6 @@ impl Daemon {
             provider_writes: false,
             #[cfg(test)]
             test_choose: None,
-            #[cfg(test)]
-            test_of_default: None,
             first_choice: None,
             first_config: None,
             first_default: None,

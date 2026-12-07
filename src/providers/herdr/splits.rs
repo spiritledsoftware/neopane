@@ -269,30 +269,30 @@ pub(super) fn split_id(id: &str) -> Option<(usize, Vec<bool>)> {
 }
 
 #[cfg(test)]
+pub(super) fn nested() -> Value {
+    serde_json::json!({
+        "tab_id": "w1:t1",
+        "area": {"x": 0, "y": 0, "width": 74, "height": 29},
+        "panes": [
+            {"pane_id": "w1:p1", "rect": {"x": 0, "y": 0, "width": 44, "height": 15}},
+            {"pane_id": "w1:p4", "rect": {"x": 0, "y": 15, "width": 13, "height": 14}},
+            {"pane_id": "w1:p5", "rect": {"x": 13, "y": 15, "width": 31, "height": 14}},
+            {"pane_id": "w1:p2", "rect": {"x": 44, "y": 0, "width": 30, "height": 12}},
+            {"pane_id": "w1:p3", "rect": {"x": 44, "y": 12, "width": 30, "height": 17}},
+        ],
+        "splits": [
+            {"id": "split_0_root", "direction": "right", "ratio": 0.6, "rect": {"x": 0, "y": 0, "width": 74, "height": 29}},
+            {"id": "split_1_0", "direction": "down", "ratio": 0.5, "rect": {"x": 0, "y": 0, "width": 44, "height": 29}},
+            {"id": "split_2_01", "direction": "right", "ratio": 0.3, "rect": {"x": 0, "y": 15, "width": 44, "height": 14}},
+            {"id": "split_3_1", "direction": "down", "ratio": 0.4, "rect": {"x": 44, "y": 0, "width": 30, "height": 29}},
+        ],
+    })
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-
-    /// herdr 0.9.5's layout of `(P1 / (P4 | P5)) | (P2 / P3)`, 74x29.
-    fn nested() -> Value {
-        json!({
-            "tab_id": "w1:t1",
-            "area": {"x": 0, "y": 0, "width": 74, "height": 29},
-            "panes": [
-                {"pane_id": "w1:p1", "rect": {"x": 0, "y": 0, "width": 44, "height": 15}},
-                {"pane_id": "w1:p4", "rect": {"x": 0, "y": 15, "width": 13, "height": 14}},
-                {"pane_id": "w1:p5", "rect": {"x": 13, "y": 15, "width": 31, "height": 14}},
-                {"pane_id": "w1:p2", "rect": {"x": 44, "y": 0, "width": 30, "height": 12}},
-                {"pane_id": "w1:p3", "rect": {"x": 44, "y": 12, "width": 30, "height": 17}},
-            ],
-            "splits": [
-                {"id": "split_0_root", "direction": "right", "ratio": 0.6, "rect": {"x": 0, "y": 0, "width": 74, "height": 29}},
-                {"id": "split_1_0", "direction": "down", "ratio": 0.5, "rect": {"x": 0, "y": 0, "width": 44, "height": 29}},
-                {"id": "split_2_01", "direction": "right", "ratio": 0.3, "rect": {"x": 0, "y": 15, "width": 44, "height": 14}},
-                {"id": "split_3_1", "direction": "down", "ratio": 0.4, "rect": {"x": 44, "y": 0, "width": 30, "height": 29}},
-            ],
-        })
-    }
 
     #[test]
     fn the_tree_puts_each_pane_where_its_splits_ids_say() {

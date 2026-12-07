@@ -14,8 +14,8 @@
 //!
 //! That "legacy" encoding loses information: Ctrl+I and Tab are the same byte,
 //! and a lone ESC could be the Escape key or the start of a sequence. The
-//! kitty keyboard protocol fixes this. Write `KITTY_PUSH` to turn it on and
-//! `KITTY_POP` to turn it off. While it's on, any key the legacy encoding
+//! kitty keyboard protocol fixes this. Write `kitty_push_literal!()` to turn it on and
+//! `kitty_pop_literal!()` to turn it off. While it's on, any key the legacy encoding
 //! would garble arrives as a "CSI u" sequence instead:
 //!
 //!   ESC [ code : shifted ; mods : event u
@@ -29,11 +29,11 @@
 //!
 //! A read can end anywhere, even right after an ESC. That ESC stays pending
 //! into the next read. Inside a paste it always does; with the kitty flags on
-//! (`Parser::set_kitty`) it does too, as the Escape key is never a bare ESC
+//! it does too, as the Escape key is never a bare ESC
 //! then. Without them it waits for a timeout the caller owns: `flush_due` says
 //! when to start one, and `flush_pending` turns the ESC into the Escape key.
 //! The parser finds out for itself that the kitty flags are on: the terminal's
-//! answer to `KITTY_QUERY` (`ESC [ ? flags u`) is read and not passed on.
+//! answer to `kitty_query_literal!()` (`ESC [ ? flags u`) is read and not passed on.
 //!
 //! The parser is a small state machine fed one byte at a time, in the style of
 //! Ghostty's VT parser (which follows vt100.net/emu/dec_ansi_parser). Its state
@@ -55,19 +55,19 @@
 
 use std::fmt;
 
-/// `KITTY_PUSH` as a literal, so `concat!` can use it (it can't take consts).
+/// Kitty keyboard push sequence as a literal, so `concat!` can use it (it can't take consts).
 macro_rules! kitty_push_literal {
     () => {
         "\x1b[>5u"
     };
 }
-/// `KITTY_POP` as a literal, so `concat!` can use it.
+/// Kitty keyboard pop sequence as a literal, so `concat!` can use it.
 macro_rules! kitty_pop_literal {
     () => {
         "\x1b[<u"
     };
 }
-/// `KITTY_QUERY` as a literal, so `concat!` can use it.
+/// Kitty keyboard query sequence as a literal, so `concat!` can use it.
 macro_rules! kitty_query_literal {
     () => {
         "\x1b[?u"
@@ -818,7 +818,7 @@ impl Parser {
         if self.marker == b'<' && (final_ == b'M' || final_ == b'm') {
             return self.mouse(final_ == b'm');
         }
-        // The answer to `KITTY_QUERY`. Bit 1 of its flags is "disambiguate",
+        // The answer to `kitty_query_literal!()`. Bit 1 of its flags is "disambiguate",
         // which makes Escape a CSI sequence. A reply without it (`0`) is from
         // something that knows the query but didn't take the push, such as tmux.
         if self.marker == b'?' && final_ == b'u' {

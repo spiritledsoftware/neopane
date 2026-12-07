@@ -162,7 +162,7 @@ impl Rig {
         Rig::tabs(tag, 3, None)
     }
 
-    /// `-p` with the first `n` of the files `three_files` makes for test
+    /// `-p` with the first `n` of the files `files` makes for test
     /// `tag`, and `provider` the pane provider, the first pane's terminal
     /// `t0` if there is one; and the files.
     pub(super) fn tabs(
