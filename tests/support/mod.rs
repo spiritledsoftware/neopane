@@ -1163,14 +1163,6 @@ impl HcCore {
         let got = self.call("doc.get", serde_json::json!({ "name": "herdr-app" }));
         (got["value"].clone(), got["version"].as_u64().unwrap())
     }
-
-    /// Writes its Herdr app doc, as the app does, over version `version`.
-    pub fn set_doc(&self, doc: &serde_json::Value, version: u64) {
-        self.call(
-            "doc.set",
-            serde_json::json!({ "name": "herdr-app", "value": doc, "version": version }),
-        );
-    }
 }
 
 impl Drop for HcCore {

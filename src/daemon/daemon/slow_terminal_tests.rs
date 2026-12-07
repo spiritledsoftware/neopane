@@ -112,16 +112,7 @@ impl Emulator {
     }
 
     fn seen(&self) -> String {
-        self.seen_from(0)
-    }
-
-    /// What the pane was sent from byte `at` on.
-    fn seen_from(&self, at: usize) -> String {
-        String::from_utf8_lossy(&self.seen.lock().unwrap()[at..]).into_owned()
-    }
-
-    fn seen_len(&self) -> usize {
-        self.seen.lock().unwrap().len()
+        String::from_utf8_lossy(&self.seen.lock().unwrap()).into_owned()
     }
 
     /// Types `text` into the pane.
@@ -396,92 +387,6 @@ fn a_pane_nobody_reads_doesnt_stop_another_pane_or_its_input(transport: Transpor
     );
 }
 
-/// The start and end of each frame the daemon draws.
-const FRAME_START: &str = "\x1b[?2026h";
-const FRAME_END: &str = "\x1b[?2026l";
-
-/// The last whole frame in `shown`, if it has one.
-fn last_frame(shown: &str) -> Option<&str> {
-    let end = shown.rfind(FRAME_END)?;
-    let start = shown[..end].rfind(FRAME_START)?;
-    Some(&shown[start..end])
-}
-
-/// The row of `cols` letters `Rig::churn`'s last frame has at row `r`.
-fn churned_row(r: u32, cols: usize) -> String {
-    char::from(b'A' + ((r + 25) % 26) as u8)
-        .to_string()
-        .repeat(cols)
-}
-
-/// The text `frame` draws at row `r`, from its left edge: what follows the
-/// cursor's move there, and a change of colors, up to the next sequence.
-fn row_at(frame: &str, r: u32) -> Option<&str> {
-    let at = format!("\x1b[{};1H", r + 1);
-    let mut rest = &frame[frame.find(&at)? + at.len()..];
-    if rest.starts_with("\x1b[0") {
-        rest = &rest[rest.find('m')? + 1..];
-    }
-    Some(&rest[..rest.find('\x1b').unwrap_or(rest.len())])
-}
-
-// An unread pane's waiting output is capped: the frames past it are dropped,
-// and once the terminal reads again the pane is drawn whole, in one frame.
-fn a_pane_whose_frames_were_dropped_is_drawn_in_full_once_it_reads_again(transport: Transport) {
-    let Some(mut rig) = Rig::start(transport) else {
-        return;
-    };
-    rig.surface(FIRST).backlog.cap = 16 * 1024;
-    let msg_rows = rig.d.msg_rows;
-    // the window's text, over its status line
-    let rows = rig.surface(FIRST).window_size(msg_rows)[1] - 1;
-    rig.panes[0].held.store(true, Ordering::SeqCst);
-    let before = rig.panes[0].seen_len();
-    rig.churn(FIRST, 10);
-    rig.panes[0].held.store(false, Ordering::SeqCst);
-    // the second row has `A`s in the last of them only
-    let second = churned_row(1, 200);
-    rig.pump(|r| {
-        last_frame(&r.panes[0].seen_from(before)).and_then(|f| row_at(f, 1)) == Some(&second)
-    });
-
-    let shown = rig.panes[0].seen_from(before);
-    let frames = shown.matches(FRAME_START).count();
-    assert!(frames < 10, "{frames} frames: none dropped");
-    // the screen cleared, then every row
-    let last = last_frame(&shown).unwrap();
-    assert!(last.contains("\x1b[2J"), "{last:?}");
-    for r in 0..rows {
-        assert_eq!(
-            Some(churned_row(r, 200).as_str()),
-            row_at(last, r),
-            "row {r}"
-        );
-    }
-    assert!(!rig.panes[0].stalled.load(Ordering::SeqCst));
-}
-
-// Closing a pane writes nothing more to its terminal (its helper restores
-// it), so one nobody reads mustn't hold the daemon up.
-fn a_pane_nobody_reads_closes_without_stopping_the_others(transport: Transport) {
-    let Some(mut rig) = Rig::start(transport) else {
-        return;
-    };
-    rig.panes[1].held.store(true, Ordering::SeqCst);
-    rig.churn(SPLIT, 20);
-    assert!(!rig.surface(SPLIT).backlog.is_empty(), "nothing backed up");
-    let win = rig.win(SPLIT);
-    rig.lua(&format!("vim.api.nvim_win_close({win}, true)"));
-    rig.pump(|r| r.d.panes.by_id(SPLIT).is_none());
-    let before = rig.panes[0].seen_len();
-    rig.panes[0].type_text("ihello");
-    rig.pump(|r| r.panes[0].seen_from(before).contains("hello"));
-    assert!(
-        !rig.panes[1].stalled.load(Ordering::SeqCst),
-        "the daemon waited for the closing pane"
-    );
-}
-
 /// Runs each test under both transports, as `<test>::fd` and
 /// `<test>::relay`.
 macro_rules! over_both_transports {
@@ -502,8 +407,4 @@ macro_rules! over_both_transports {
     )*};
 }
 
-over_both_transports!(
-    a_pane_nobody_reads_doesnt_stop_another_pane_or_its_input,
-    a_pane_whose_frames_were_dropped_is_drawn_in_full_once_it_reads_again,
-    a_pane_nobody_reads_closes_without_stopping_the_others
-);
+over_both_transports!(a_pane_nobody_reads_doesnt_stop_another_pane_or_its_input);

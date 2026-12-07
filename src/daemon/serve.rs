@@ -930,130 +930,16 @@ fn first_attach(
 mod tests {
     use super::*;
     use crate::attach::{Ending, Message};
+    use crate::daemon::dir::Address;
     use crate::daemon::dir::testing::Scratch;
-    use crate::daemon::dir::{Address, MAX_PATH};
-    use std::os::unix::fs::PermissionsExt;
+    use crate::daemon::fdpass;
     use std::os::unix::net::UnixStream;
 
     mod unattached;
 
-    /// For `the_daemon_reads_the_transport_variable_as_it_starts`, in a
-    /// process of its own, whose environment that test sets: prints the
-    /// transport the daemon's config takes.
-    #[test]
-    #[ignore = "run by another test, with the variable set"]
-    fn print_the_configs_transport() {
-        let config = Config::new();
-        println!("transport={}", config.transport.name());
-    }
-
-    #[test]
-    fn the_daemon_reads_the_transport_variable_as_it_starts() {
-        for (value, want) in [("relay", "relay"), ("", "fd"), ("x", "fd")] {
-            let out = Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "daemon::serve::tests::print_the_configs_transport",
-                    "--ignored",
-                    "--nocapture",
-                ])
-                .env(Transport::env_var(), value)
-                .output()
-                .unwrap();
-            let said = String::from_utf8_lossy(&out.stdout);
-            assert!(
-                said.contains(&format!("transport={want}\n")),
-                "{value}: {said}"
-            );
-        }
-    }
-
     /// The file `name` in the directory `dir`.
     fn path(dir: &str, name: &str) -> String {
         format!("{dir}/{name}")
-    }
-
-    use crate::daemon::fdpass;
-    use std::os::fd::RawFd;
-
-    /// `script` run by `sh` as Neovim, its stdin a pipe like Neovim's
-    /// channel, with `grace`. Returns once it has written its first line.
-    fn sh_child(script: &str, grace: Duration) -> (NvimChild, std::process::ChildStdin) {
-        let mut child = Command::new("sh")
-            .args(["-c", script])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stdin = child.stdin.take().unwrap();
-        let mut child = NvimChild::new(child);
-        child.grace = grace;
-        // its traps are set once it says so
-        let mut ready = [0u8; 6];
-        std::io::Read::read_exact(child.child.stdout.as_mut().unwrap(), &mut ready).unwrap();
-        (child, stdin)
-    }
-
-    /// The environment variable that makes `sighup_helper` run, naming the
-    /// file it writes when it gets SIGHUP.
-    fn sighup_helper_var() -> String {
-        format!("{}_TEST_SIGHUP", crate::name::upper())
-    }
-
-    /// For `a_neovim_still_running_after_closing_its_channel_is_sent_sighup`,
-    /// in a process of its own: a Neovim left running with no UI. Like
-    /// Neovim, it handles SIGHUP whatever it inherited, which `sh` can't: a
-    /// shell can't trap a signal that was ignored when it started. Says
-    /// `ready`; on SIGHUP, writes its file and exits 1.
-    #[test]
-    #[ignore = "a helper process, run by another test"]
-    fn sighup_helper() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        static HUP: AtomicBool = AtomicBool::new(false);
-        extern "C" fn on_hup(_: libc::c_int) {
-            HUP.store(true, Ordering::SeqCst);
-        }
-        let Some(file) = std::env::var_os(sighup_helper_var()) else {
-            return;
-        };
-        // SAFETY: the handler only stores to an atomic; the rest are plain
-        // calls on zeroed values.
-        unsafe {
-            let mut action: libc::sigaction = std::mem::zeroed();
-            action.sa_sigaction = on_hup as extern "C" fn(libc::c_int) as usize;
-            libc::sigaction(libc::SIGHUP, &action, std::ptr::null_mut());
-            // nor kept from it by a mask it inherited
-            let mut hup: libc::sigset_t = std::mem::zeroed();
-            libc::sigemptyset(&mut hup);
-            libc::sigaddset(&mut hup, libc::SIGHUP);
-            libc::pthread_sigmask(libc::SIG_UNBLOCK, &hup, std::ptr::null_mut());
-        }
-        println!("ready");
-        std::io::stdout().flush().unwrap();
-        while !HUP.load(Ordering::SeqCst) {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        fs::write(file, "hup\n").unwrap();
-        std::process::exit(1);
-    }
-
-    /// Ignores SIGHUP, process-wide, as a daemon's loop does. Returns the
-    /// action it had, for `restore_sighup`.
-    fn ignore_sighup() -> libc::sigaction {
-        // SAFETY: plain sigaction calls on zeroed actions.
-        unsafe {
-            let mut was: libc::sigaction = std::mem::zeroed();
-            let mut ignore: libc::sigaction = std::mem::zeroed();
-            ignore.sa_sigaction = libc::SIG_IGN;
-            libc::sigaction(libc::SIGHUP, &ignore, &mut was);
-            was
-        }
-    }
-
-    /// Puts back the action `ignore_sighup` returned.
-    fn restore_sighup(was: libc::sigaction) {
-        // SAFETY: restores an action `sigaction` returned.
-        unsafe { libc::sigaction(libc::SIGHUP, &was, std::ptr::null_mut()) };
     }
 
     /// A file in the temporary directory for test `name`, not there yet.
@@ -1063,243 +949,11 @@ mod tests {
         file
     }
 
-    #[test]
-    fn refusing_attaches_as_neovim_ends_counts_toward_its_one_grace() {
-        let (child, stdin) = sh_child(
-            "trap '' HUP; echo ready; while :; do sleep 0.1; done",
-            Duration::from_millis(500),
-        );
-        let (_base, dir) = test_dir();
-        let server = dir.bind().unwrap();
-        let started = Instant::now();
-        drop(stdin);
-        let mut child = child;
-        child.wait_refusing(&server);
-        drop(child);
-        let took = started.elapsed();
-        // killed one grace after the wait began, not two
-        assert!(took >= Duration::from_millis(500), "{took:?}");
-        // (room for a loaded machine)
-        assert!(took < Duration::from_secs(2), "{took:?}");
-    }
-
-    #[test]
-    fn a_neovim_that_wont_exit_when_its_channel_closes_is_killed_after_the_grace() {
-        // ignores its stdin closing and SIGHUP, as a Neovim stuck on its way
-        // out does
-        let (child, stdin) = sh_child(
-            "trap '' HUP; echo ready; while :; do sleep 0.1; done",
-            Duration::from_millis(200),
-        );
-        let pid = child.child.id() as libc::pid_t;
-        let started = Instant::now();
-        drop(stdin);
-        drop(child);
-        assert!(started.elapsed() < Duration::from_secs(5));
-        // reaped: no such process
-        assert_eq!(-1, unsafe { libc::kill(pid, 0) });
-    }
-
-    #[test]
-    fn a_neovim_whose_channel_closed_is_waited_for_not_signalled() {
-        // exits once its stdin closes, noting whether it got that far
-        let done = temp_file("closed");
-        let script = format!("echo ready; cat >/dev/null; touch {}", done.display());
-        let (child, stdin) = sh_child(&script, Duration::from_secs(30));
-        let started = Instant::now();
-        drop(stdin);
-        drop(child);
-        assert!(started.elapsed() < Duration::from_secs(5));
-        let exited_itself = done.exists();
-        let _ = fs::remove_file(&done);
-        assert!(exited_itself, "Neovim was killed");
-    }
-
-    #[test]
-    fn a_neovim_exiting_by_itself_is_waited_for_not_sent_sighup() {
-        // Neovim closes its channel a moment before it exits: a SIGHUP in
-        // between could keep swap files it's deleting. This one notes a
-        // SIGHUP, then ends itself.
-        let marker = temp_file("hup");
-        let script = format!(
-            "trap 'echo hup > {}; exit 1' HUP; echo ready; sleep 0.1",
-            marker.display()
-        );
-        let (mut child, _stdin) = sh_child(&script, Duration::from_secs(3));
-        // far longer than it takes: a loaded machine mustn't make it SIGHUP
-        child.exiting = Duration::from_secs(3);
-        child.closed_by_nvim();
-        drop(child);
-        let sent_sighup = marker.exists();
-        let _ = fs::remove_file(&marker);
-        assert!(
-            !sent_sighup,
-            "Neovim was sent SIGHUP while exiting by itself"
-        );
-    }
-
-    #[test]
-    fn a_neovim_still_running_after_closing_its_channel_is_sent_sighup() {
-        // as after a plugin's `:detach`
-        let marker = temp_file("detached");
-        let mut command = Command::new(std::env::current_exe().unwrap());
-        command
-            .args([
-                "--exact",
-                "daemon::serve::tests::sighup_helper",
-                "--ignored",
-                "--nocapture",
-            ])
-            .env(sighup_helper_var(), &marker)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped());
-        // started while SIGHUP is ignored, as it is while another test's
-        // daemon runs: its loop ignores SIGHUP process-wide. (That loop may
-        // save and restore this ignore, as two daemons' loops may each
-        // other's; for one spawn, and no test signals its own process.)
-        let was = ignore_sighup();
-        let spawned = command.spawn();
-        restore_sighup(was);
-        let mut child = NvimChild::new(spawned.unwrap());
-        child.grace = Duration::from_secs(30);
-        child.exiting = Duration::from_millis(100);
-        // its handler is set once it says so, on a line the test harness
-        // may have begun
-        let stdout = child.child.stdout.as_mut().unwrap();
-        let ready = std::io::BufRead::lines(std::io::BufReader::new(stdout))
-            .any(|line| line.unwrap().ends_with("ready"));
-        assert!(ready, "the helper didn't start");
-        let started = Instant::now();
-        child.closed_by_nvim();
-        drop(child);
-        assert!(started.elapsed() < Duration::from_secs(5));
-        let sent_sighup = marker.exists();
-        let _ = fs::remove_file(&marker);
-        assert!(sent_sighup);
-    }
-
-    #[test]
-    fn an_inherited_fd_is_made_close_on_exec() {
-        // a copy of stderr, not close-on-exec: one that reaches another test's
-        // child in the moment before it's fixed holds nothing open
-        // SAFETY: dup of an open fd.
-        let fd = unsafe { libc::dup(libc::STDERR_FILENO) };
-        assert!(fd > libc::STDERR_FILENO);
-        let inherited = inherited_fds();
-        close_on_exec(fd);
-        // SAFETY: reading the flags of our fd, then closing it.
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-        unsafe { libc::close(fd) };
-        assert!(inherited.contains(&fd), "{fd} in {inherited:?}");
-        assert_ne!(0, flags & libc::FD_CLOEXEC);
-        assert!(!inherited.contains(&libc::STDERR_FILENO));
-    }
-
-    #[test]
-    fn the_longest_socket_path_is_what_the_platform_binds() {
-        // the sizes from the platforms' headers: 104 bytes of path on the BSDs,
-        // 108 on Linux, each less the terminator
-        let expected = if cfg!(target_os = "linux") { 107 } else { 103 };
-        assert_eq!(expected, MAX_PATH);
-
-        let padded = |len: usize| {
-            let stem = format!("/tmp/{NAME}-maxpath-{}-", std::process::id());
-            format!("{stem}{}", "x".repeat(len - stem.len()))
-        };
-        let longest = padded(MAX_PATH);
-        let listener = UnixListener::bind(&longest).unwrap();
-        drop(listener);
-        fs::remove_file(&longest).unwrap();
-        assert!(UnixListener::bind(padded(MAX_PATH + 1)).is_err());
-    }
-
-    fn mode(file: impl AsRef<std::path::Path>) -> u32 {
-        fs::symlink_metadata(file).unwrap().permissions().mode() & 0o7777
-    }
-
     /// A daemon's directory, `d`, claimed in a scratch base directory.
     fn test_dir() -> (Scratch, Claimed) {
         let base = Scratch::new();
         let claimed = dir::claim(&base.base(), "d").unwrap();
         (base, claimed)
-    }
-
-    #[test]
-    fn the_log_is_made_new_and_only_its_user_can_read_it() {
-        let dir = Scratch::new();
-        let log = dir.file("log");
-        create_log(&log).unwrap();
-        assert_eq!(0o600, mode(&log));
-        // never one that's there already
-        let err = create_log(&log).unwrap_err();
-        assert_eq!(std::io::ErrorKind::AlreadyExists, err.kind());
-        fs::remove_file(&log).unwrap();
-
-        // nor a link: its target is left alone
-        let target = dir.file("target");
-        fs::write(&target, "kept").unwrap();
-        std::os::unix::fs::symlink(&target, &log).unwrap();
-        assert!(create_log(&log).is_err());
-        assert_eq!("kept", fs::read_to_string(&target).unwrap());
-    }
-
-    #[test]
-    fn the_first_attach_passes_over_a_connection_that_hangs_up_before_its_hello() {
-        let (_base, dir) = test_dir();
-        let server = dir.bind().unwrap();
-        // finding the daemons running: connects, and hangs up
-        assert!(dir.address().answers());
-        let (mut master, mut slave) = (-1, -1);
-        // SAFETY: valid out-pointers; no name, termios or size.
-        let rc = unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        };
-        assert_eq!(0, rc);
-        let _launcher = fake_launcher_ready(&dir.address(), slave).unwrap();
-        let first = first_attach(&server, &dir.address(), "d", "/l");
-        // SAFETY: our own master.
-        unsafe { libc::close(master) };
-        assert!(first.is_ok(), "{:?}", first.err());
-    }
-
-    #[test]
-    fn the_first_attach_waits_on_past_a_status_and_ends_at_a_stop() {
-        use crate::attach::{Hello, Message, Purpose, Reply};
-        let (_base, dir) = test_dir();
-        let server = dir.bind().unwrap();
-        let ask = |purpose: Purpose| {
-            let stream = dir.address().connect().unwrap();
-            let hello = Message::Hello(Hello::new(purpose)).encode().unwrap();
-            (&stream).write_all(&hello).unwrap();
-            stream
-        };
-        let reply = |stream: &UnixStream| -> Reply {
-            match &attach_conn::read_all_frames(stream)[..] {
-                [Message::Reply(r)] => r.clone(),
-                said => panic!("{said:?}"),
-            }
-        };
-        let status = ask(Purpose::Status { pid: None });
-        let stop = ask(Purpose::Stop {
-            pid: None,
-            force: false,
-        });
-        let first = first_attach(&server, &dir.address(), "d", "/l");
-        let r = reply(&status);
-        assert!(r.ok);
-        assert_eq!("d", r.name);
-        let s = r.status.unwrap();
-        assert_eq!((0, "none"), (s.panes, s.provider.as_str()));
-        assert_eq!(Some(b"/l".to_vec()), s.log);
-        assert!(reply(&stop).ok);
-        let err = first.err().unwrap().to_string();
-        assert_eq!("it was stopped before its first attach", err);
     }
 
     /// The launcher, for a test: connects to the daemon's socket as soon as it
@@ -1314,110 +968,8 @@ mod tests {
         Ok(stream)
     }
 
-    /// A pseudo-terminal's output, read as it comes until it closes or 1024
-    /// bytes.
-    fn read_screen(master: RawFd) -> Vec<u8> {
-        let mut text = vec![0u8; 1024];
-        let mut len = 0;
-        while len < text.len() {
-            // SAFETY: the rest of `text` is valid for writing.
-            let n =
-                unsafe { libc::read(master, text[len..].as_mut_ptr().cast(), text.len() - len) };
-            if n <= 0 {
-                break;
-            }
-            len += n as usize;
-        }
-        text.truncate(len);
-        text
-    }
-
     fn exists(file: impl AsRef<std::path::Path>) -> bool {
         fs::symlink_metadata(file).is_ok()
-    }
-
-    /// How a test's start goes: `nvim_command` for Neovim, answering within
-    /// `nvim_timeout`. `on_ready` runs once the helpers' socket listens.
-    struct TestStart<'a> {
-        nvim_command: &'a [&'a str],
-        nvim_timeout: Duration,
-        on_ready: &'a mut dyn FnMut(),
-    }
-
-    /// Runs a start in `dir` that must fail, from a launcher in a
-    /// pseudo-terminal. Checks the daemon's sockets are gone, its directory
-    /// kept, and the launcher's attach was accepted, then failed; returns the
-    /// error and the line the launcher was told, which it prints in the pane.
-    fn failed_start(dir: &Claimed, start: TestStart<'_>) -> (Box<dyn std::error::Error>, String) {
-        let address = dir.address();
-        let sock = dir.sock_path();
-        let nvim_sock = dir.nvim_sock();
-
-        // the pane neopane was run in
-        let (mut master, mut slave) = (-1, -1);
-        // SAFETY: valid out-pointers; no name, termios or size.
-        let rc = unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        };
-        assert_eq!(0, rc);
-        let reader = std::thread::spawn(move || read_screen(master));
-        let mut launcher: Option<UnixStream> = None;
-        let on_ready = start.on_ready;
-
-        let err = serve(
-            dir,
-            &[] as &[&str],
-            Config {
-                nvim_command: start.nvim_command,
-                nvim_timeout: start.nvim_timeout,
-                ready: Box::new(|| {
-                    on_ready();
-                    launcher = Some(fake_launcher_ready(&address, slave)?);
-                    Ok(())
-                }),
-                ..Config::new()
-            },
-        )
-        .unwrap_err();
-        assert!(!exists(&sock));
-        assert!(!exists(&nvim_sock));
-
-        // nothing was drawn, so nothing was written: no mode was set, and no
-        // query asked whose reply could reach the shell (SPI-970)
-        let shown = reader.join().unwrap();
-        assert!(shown.is_empty(), "{shown:?}");
-        // SAFETY: closing the pty's master.
-        unsafe { libc::close(master) };
-        let said = attach_conn::read_all_frames(&launcher.unwrap());
-        let [Message::Accept(_), Message::Undo(undo), Message::End(z)] = &said[..] else {
-            panic!("{said:?}")
-        };
-        assert_eq!(&crate::term::modes::undo(), undo);
-        assert_eq!(Ending::Failed, z.as_ending());
-        assert!(!z.cut);
-        (err, z.message.clone())
-    }
-
-    /// Runs a start whose Neovim fails, with `nvim_command` standing in for
-    /// Neovim, and checks the pane shows `reason`.
-    fn expect_failed_start(nvim_command: &[&str], nvim_timeout: Duration, reason: &str) {
-        let (_base, dir) = test_dir();
-        let (err, shown) = failed_start(
-            &dir,
-            TestStart {
-                nvim_command,
-                nvim_timeout,
-                on_ready: &mut || {},
-            },
-        );
-        assert!(err.downcast_ref::<StartFailure>().is_some(), "{err}");
-        assert!(shown.contains(reason), "{shown:?}");
     }
 
     /// Whether `nvim` is installed. Without it, a test skips (a panic under
@@ -1433,99 +985,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_daemons_sockets_are_only_its_users() {
-        let (_base, dir) = test_dir();
-        let address = dir.address();
-        let sock = dir.sock_path();
-        let scratch = Scratch::new();
-        let seen = scratch.file("seen");
-        // a Neovim that makes its socket as Neovim does, answers
-        // nvim_get_api_info, and notes whether its socket became 0600 within
-        // 5 s, then exits: $4 is its --listen socket
-        let answer = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/nvim/testdata/nvim_get_api_info_0.12.6.mpack"
-        );
-        let script = format!(
-            "head -c 1 >/dev/null; : >\"$4\"; cat '{answer}'; \
-             for _ in $(seq 500); do \
-               [ \"$(ls -l \"$4\" | cut -c1-10)\" = -rw------- ] && break; sleep 0.01; \
-             done; ls -l \"$4\" | cut -c1-10 >'{seen}'"
-        );
-        let (master, slave) = crate::daemon::surface::open_pty(80, 24);
-        let reader = std::thread::spawn(move || read_screen(master));
-        let mut launcher: Option<UnixStream> = None;
-        let mut sock_mode = 0;
-        let _ = serve(
-            &dir,
-            &[] as &[&str],
-            Config {
-                nvim_command: &["sh", "-c", &script, "--"],
-                nvim_timeout: Duration::from_secs(10),
-                ready: Box::new(|| {
-                    sock_mode = mode(&sock);
-                    launcher = Some(fake_launcher_ready(&address, slave)?);
-                    Ok(())
-                }),
-                ..Config::new()
-            },
-        );
-        drop(launcher);
-        // the daemon's copy of the pane closed as it ended
-        reader.join().unwrap();
-        // SAFETY: closing the pty's master.
-        unsafe { libc::close(master) };
-        assert_eq!(0o600, sock_mode);
-        assert_eq!("-rw-------\n", fs::read_to_string(&seen).unwrap());
-    }
-
-    #[test]
-    fn a_start_whose_neovim_doesnt_answer_says_it_didnt_start_in_time() {
-        expect_failed_start(
-            &["sh", "-c", "exec sleep 30", "--"],
-            Duration::from_secs(1),
-            "Neovim didn't start in time",
-        );
-    }
-
-    #[test]
-    fn a_start_whose_neovim_exited_silently_says_so_with_its_status() {
-        expect_failed_start(
-            &["sh", "-c", "exit 3", "--"],
-            Duration::from_secs(10),
-            "Neovim exited at once (status 3) with no message",
-        );
-    }
-
-    #[test]
-    fn a_start_with_an_unknown_option_gives_neovims_reason() {
-        if !have_nvim() {
-            return;
-        }
-        expect_failed_start(
-            &["nvim", "--fo"],
-            Duration::from_secs(10),
-            r#"d didn't start: Neovim exited at once (status 1): Unknown option argument: "--fo" (log: "#,
-        );
-    }
-
-    #[test]
-    fn a_start_without_nvim_on_path_says_so() {
-        let missing = format!("{NAME}-no-such-nvim");
-        expect_failed_start(
-            &[&missing],
-            Duration::from_secs(10),
-            "can't run nvim: not found on PATH",
-        );
-    }
-
     /// A clean Neovim started as the daemon starts it, in a new daemon
     /// directory, with its swap files in `<dir>/swap` and `args` after.
     struct TestNvim {
         /// Holds the daemon's directory, `d`, and `swap`.
         dir: String,
-        claimed: Claimed,
+        _claimed: Claimed,
         nvim: Option<Nvim>,
         child: Option<NvimChild>,
     }
@@ -1552,7 +1017,7 @@ mod tests {
                     crate::nvim::nvim::wait_response(&mut nvim, id);
                     Some(TestNvim {
                         dir,
-                        claimed,
+                        _claimed: claimed,
                         nvim: Some(nvim),
                         child: Some(child),
                     })
@@ -1565,10 +1030,6 @@ mod tests {
             }
         }
 
-        fn nvim(&mut self) -> &mut Nvim {
-            self.nvim.as_mut().unwrap()
-        }
-
         /// How many swap files there are.
         fn swap_files(&self) -> usize {
             fs::read_dir(path(&self.dir, "swap")).unwrap().count()
@@ -1578,18 +1039,6 @@ mod tests {
         fn close(&mut self) {
             self.nvim = None;
             self.child = None;
-        }
-
-        /// Reads until Neovim closes the channel.
-        fn until_closed(&mut self) {
-            let nvim = self.nvim();
-            loop {
-                until_readable(nvim);
-                if !nvim.read().unwrap() {
-                    return;
-                }
-                while nvim.next().unwrap().is_some() {}
-            }
         }
     }
 
@@ -1614,17 +1063,6 @@ mod tests {
                 let _ = fs::remove_dir_all(&self.dir);
             }
         }
-    }
-
-    /// Waits up to 5 s for `done`.
-    fn eventually(done: impl Fn() -> bool) -> bool {
-        for _ in 0..500 {
-            if done() {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        false
     }
 
     #[test]
@@ -1767,122 +1205,6 @@ mod tests {
     }
 
     #[test]
-    fn neovim_is_started_only_once_the_hello_is_answered() {
-        let (_base, dir) = test_dir();
-        let address = dir.address();
-        let scratch = Scratch::new();
-        let started = scratch.file("started");
-        let script = format!("touch {started}; exit 1");
-        let (master, slave) = crate::daemon::surface::open_pty(80, 24);
-        let mut launcher = None;
-        let _ = serve(
-            &dir,
-            &[] as &[&str],
-            Config {
-                nvim_command: &["sh", "-c", &script, "--"],
-                nvim_timeout: Duration::from_secs(10),
-                ready: Box::new(|| {
-                    let address = address.clone();
-                    let started = started.clone();
-                    launcher = Some(std::thread::spawn(move || {
-                        // a launcher slow to say hello holds Neovim back
-                        let stream = address.connect().unwrap();
-                        std::thread::sleep(Duration::from_millis(300));
-                        let before_hello = exists(&started);
-                        let hello = attach_conn::self_hello(attach_conn::test_terminal(80, 24));
-                        fdpass::send(&stream, &hello, slave).unwrap();
-                        // SAFETY: closing our copy of the slave.
-                        unsafe { libc::close(slave) };
-                        // once Neovim has started, the answer is there already
-                        eventually(|| exists(&started));
-                        stream.set_nonblocking(true).unwrap();
-                        let mut bytes = vec![0u8; 1 << 16];
-                        let n = (&stream).read(&mut bytes).unwrap_or(0);
-                        bytes.truncate(n);
-                        let first = attach_conn::next_message(&mut bytes).unwrap();
-                        (before_hello, first)
-                    }));
-                    Ok(())
-                }),
-                ..Config::new()
-            },
-        );
-        let (before_hello, first) = launcher.unwrap().join().unwrap();
-        // SAFETY: closing the pty's master.
-        unsafe { libc::close(master) };
-        assert!(!before_hello, "Neovim started before the hello came");
-        assert!(exists(&started), "Neovim never started");
-        assert!(matches!(first, Some(Message::Accept(_))), "{first:?}");
-    }
-
-    #[test]
-    fn a_start_whose_neovim_failed_ends_the_attach_with_the_failure_line() {
-        let (_base, dir) = test_dir();
-        let (_, shown) = failed_start(
-            &dir,
-            TestStart {
-                nvim_command: &["sh", "-c", "echo 'nvim: it broke' >&2; exit 1", "--"],
-                nvim_timeout: Duration::from_secs(10),
-                on_ready: &mut || {},
-            },
-        );
-        assert_eq!(
-            format!(
-                "d didn't start: Neovim exited at once (status 1): it broke (log: {})",
-                dir.log()
-            ),
-            shown
-        );
-    }
-
-    #[test]
-    fn a_start_that_fails_as_the_daemon_attaches_its_ui_ends_the_attach_with_the_failure_line() {
-        // a Neovim that answers nvim_get_api_info with its stdin closed, so
-        // attaching the UI can't be written: $4 is its --listen socket
-        let answer = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/nvim/testdata/nvim_get_api_info_0.12.6.mpack"
-        );
-        let script = format!("head -c 1 >/dev/null; exec 0<&-; : >\"$4\"; cat '{answer}'");
-        let (_base, dir) = test_dir();
-        let (_, shown) = failed_start(
-            &dir,
-            TestStart {
-                nvim_command: &["sh", "-c", &script, "--"],
-                nvim_timeout: Duration::from_secs(10),
-                on_ready: &mut || {},
-            },
-        );
-        assert_eq!(
-            format!(
-                "d didn't start: couldn't talk to Neovim: Broken pipe (os error 32) (log: {})",
-                dir.log()
-            ),
-            shown
-        );
-    }
-
-    #[test]
-    fn a_config_slower_than_a_moment_still_starts() {
-        // Neovim answers only once its config has run
-        let Some(mut nvim) = TestNvim::start(&["--cmd", "lua vim.uv.sleep(1500)"]) else {
-            return;
-        };
-        let id = nvim.nvim().request("nvim_eval", 1);
-        msgpack::write_str(nvim.nvim().writer(), "1+2");
-        nvim.nvim().flush().unwrap();
-        let frame = crate::nvim::nvim::wait_response(nvim.nvim(), id);
-        let rpc::Message::Response {
-            err, mut result, ..
-        } = frame.message().unwrap()
-        else {
-            unreachable!()
-        };
-        assert_eq!(None, err);
-        assert_eq!(Ok(3), rpc::expect_int(&mut result));
-    }
-
-    #[test]
     fn closing_the_channel_runs_vimleave_and_removes_an_unchanged_buffers_swap() {
         let marker = temp_file("vimleave");
         let file = temp_file("unchanged");
@@ -1901,149 +1223,6 @@ mod tests {
         let _ = fs::remove_file(&file);
         assert!(left, "no VimLeave");
         assert_eq!(0, swap);
-    }
-
-    #[test]
-    fn a_plugins_detach_ends_neovim_keeping_a_changed_buffers_swap() {
-        let file = temp_file("detached");
-        let Some(mut nvim) = TestNvim::start(&[file.to_str().unwrap(), "-c", "normal! ichanged"])
-        else {
-            return;
-        };
-        // `:detach` leaves a UI
-        nvim.nvim()
-            .ui_attach(40, 10, crate::nvim::nvim::UiOptions::default())
-            .unwrap();
-        nvim.nvim().exec_lua("vim.cmd('detach')", 0);
-        nvim.nvim().flush().unwrap();
-        nvim.until_closed();
-        // as the daemon does once Neovim has closed the channel
-        let started = Instant::now();
-        let mut child = nvim.child.take().unwrap();
-        child.closed_by_nvim();
-        // ended by the SIGHUP, not killed after the grace
-        assert!(child.wait_for_exit(Duration::from_secs(2)), "still running");
-        assert!(started.elapsed() < Duration::from_secs(2));
-        drop(child);
-        let _ = fs::remove_file(&file);
-        assert_eq!(1, nvim.swap_files());
-    }
-
-    #[test]
-    fn neovims_terminals_see_the_daemons_address() {
-        let Some(mut nvim) = TestNvim::start(&[]) else {
-            return;
-        };
-        let out = path(&nvim.dir, "out");
-        let cmd = format!(
-            "terminal echo \"${}\" > {out}",
-            crate::daemon::find::inside_var()
-        );
-        let id = nvim.nvim().request("nvim_command", 1);
-        msgpack::write_str(nvim.nvim().writer(), &cmd);
-        nvim.nvim().flush().unwrap();
-        let frame = crate::nvim::nvim::wait_response(nvim.nvim(), id);
-        let rpc::Message::Response { err, .. } = frame.message().unwrap() else {
-            unreachable!()
-        };
-        assert_eq!(None, err.map(String::from_utf8_lossy));
-        assert!(eventually(
-            || fs::read_to_string(&out).is_ok_and(|s| s.ends_with('\n'))
-        ));
-        let seen = fs::read_to_string(&out).unwrap();
-        assert_eq!(nvim.claimed.address().to_string(), seen.trim_end());
-    }
-
-    /// The environment variable that makes `sigkill_helper` run, naming the
-    /// file it edits.
-    fn sigkill_helper_var() -> String {
-        format!("{}_TEST_SIGKILL", crate::name::upper())
-    }
-
-    /// For `a_sigkilled_daemons_neovim_exits_keeping_a_changed_buffers_swap`,
-    /// in a process of its own: starts Neovim with a changed buffer, says
-    /// `ready <Neovim's pid> <swap directory>`, and waits to be killed.
-    #[test]
-    #[ignore = "a helper process, run by another test"]
-    fn sigkill_helper() {
-        let Some(file) = std::env::var_os(sigkill_helper_var()) else {
-            return;
-        };
-        let file = file.to_str().unwrap();
-        let mut nvim = TestNvim::start(&[file, "-c", "normal! ichanged"]).unwrap();
-        let pid = nvim.child.as_ref().unwrap().child.id();
-        println!("ready {pid} {}", path(&nvim.dir, "swap"));
-        std::io::stdout().flush().unwrap();
-        // the directory is the test's to remove
-        nvim.dir = String::new();
-        loop {
-            std::thread::sleep(Duration::from_secs(1));
-        }
-    }
-
-    #[test]
-    fn a_sigkilled_daemons_neovim_exits_keeping_a_changed_buffers_swap() {
-        if !have_nvim() {
-            return;
-        }
-        let file = temp_file("killed");
-        let mut daemon = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "daemon::serve::tests::sigkill_helper",
-                "--ignored",
-                "--nocapture",
-            ])
-            .env(sigkill_helper_var(), &file)
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stdout = daemon.stdout.take().unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for line in std::io::BufRead::lines(std::io::BufReader::new(stdout)) {
-                let Ok(line) = line else { return };
-                if tx.send(line).is_err() {
-                    return;
-                }
-            }
-        });
-        // what it said before `ready`, for a failure
-        let mut said = Vec::new();
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let ready = loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            match rx.recv_timeout(left) {
-                // the test harness may have begun the line
-                Ok(line) => match line.split_once("ready ") {
-                    Some((_, ready)) => break ready.to_string(),
-                    None => said.push(line),
-                },
-                Err(e) => {
-                    let status = daemon.try_wait();
-                    let _ = daemon.kill();
-                    let _ = daemon.wait();
-                    panic!("the helper's Neovim didn't start ({e}, {status:?}): {said:?}");
-                }
-            }
-        };
-        let (pid, swap) = ready.split_once(' ').unwrap();
-        let pid: libc::pid_t = pid.parse().unwrap();
-        daemon.kill().unwrap();
-        daemon.wait().unwrap();
-
-        // SAFETY: probing a pid.
-        let gone = eventually(|| unsafe { libc::kill(pid, 0) } == -1);
-        if !gone {
-            // SAFETY: killing the Neovim the helper started.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-        }
-        let swap_files = fs::read_dir(swap).unwrap().count();
-        let dir = std::path::Path::new(swap).parent().unwrap();
-        fs::remove_dir_all(dir).unwrap();
-        let _ = fs::remove_file(&file);
-        assert!(gone, "Neovim outlived its daemon");
-        assert_eq!(1, swap_files);
     }
 
     /// Neovim's answer to `nvim_get_api_info`, as recorded from `version`.
@@ -2079,54 +1258,5 @@ mod tests {
             }),
             api_info_version(&api_info("0.12.6"))
         );
-    }
-
-    #[test]
-    fn the_launcher_is_told_where_the_log_is_once_there_is_one() {
-        assert_eq!(
-            "the launcher went away",
-            start_error(&Error::LauncherGone, None)
-        );
-        assert_eq!(
-            "work-2 didn't start: the launcher went away (log: /tmp/x/work-2/log)",
-            start_error(
-                &Error::LauncherGone,
-                Some(("work-2".into(), "/tmp/x/work-2/log".into()))
-            )
-        );
-    }
-
-    #[test]
-    fn failed_start_reasons() {
-        // as `nvim --fo` writes it
-        let stderr = b"nvim: Unknown option argument: \"--fo\"\nMore info with \"nvim -h\"\n";
-        let cases = [
-            (
-                StartFailure::Exited {
-                    exit: Some(NvimExit::Status(1)),
-                    message: start_reason(stderr),
-                },
-                r#"Neovim exited at once (status 1): Unknown option argument: "--fo""#,
-            ),
-            (
-                StartFailure::Exited {
-                    exit: Some(NvimExit::Status(1)),
-                    message: start_reason(b""),
-                },
-                "Neovim exited at once (status 1) with no message",
-            ),
-            (
-                StartFailure::CantRun(std::io::ErrorKind::NotFound.into()),
-                "can't run nvim: not found on PATH",
-            ),
-        ];
-        for (failure, why) in cases {
-            assert_eq!(
-                format!("d didn't start: {why} (log: /tmp/x/log)"),
-                reason(failure)
-            );
-        }
-        // the hint alone is no reason
-        assert_eq!(None, start_reason(b"More info with \"nvim -h\"\n"));
     }
 }

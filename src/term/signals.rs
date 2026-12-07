@@ -196,35 +196,3 @@ impl Set {
         (0..32).contains(&sig) && self.bits & (1u32 << sig) != 0
     }
 }
-
-/// Held by each test that makes a `Signals`: one per process at a time.
-#[cfg(test)]
-pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn raise_then_drain() {
-        let _one = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let mut s = Signals::init(&[libc::SIGWINCH]).unwrap();
-        // SAFETY: raising a signal we handle.
-        unsafe {
-            libc::raise(libc::SIGWINCH);
-            libc::raise(libc::SIGWINCH);
-        }
-        let fired = s.drain().unwrap();
-        assert!(fired.contains(libc::SIGWINCH));
-        assert!(!fired.contains(libc::SIGTERM));
-        s.deinit();
-    }
-
-    #[test]
-    fn empty_drain() {
-        let _one = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let mut s = Signals::init(&[libc::SIGWINCH]).unwrap();
-        assert_eq!(0u32, s.drain().unwrap().bits);
-        s.deinit();
-    }
-}

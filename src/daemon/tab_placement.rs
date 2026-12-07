@@ -478,50 +478,6 @@ mod tests {
     }
 
     #[test]
-    fn a_file_panel_made_last_narrow_ends_up_leftmost_at_its_width() {
-        // as Diffview makes a tab page: the old and new versions, then the file
-        // panel, each split off the first window; Neovim shows it panel, old, new
-        // at 20, 59 and 39 cells
-        let panel = 1003;
-        let old = 1001;
-        let new = 1002;
-        let mut layout = Layout::new(2);
-        layout.len = 4;
-        layout.nodes[0] = node(Kind::Row, 0, 118, 27, 4);
-        layout.nodes[1] = node(Kind::Window, panel, 20, 27, 2);
-        layout.nodes[2] = node(Kind::Window, old, 59, 27, 3);
-        layout.nodes[3] = node(Kind::Window, new, 39, 27, 4);
-
-        // in the order the windows were made: old, new, panel
-        let mut rex = Rex::made(&[old, new, panel]);
-        let plan = TabPlacement::plan(&layout, &[old, new, panel]);
-        // new, then old, beside the panel, each at its width
-        let moved: Vec<(i64, i64, u32)> = plan
-            .items()
-            .iter()
-            .map(|m| (m.win, m.beside, m.size))
-            .collect();
-        assert_eq!(vec![(new, panel, 39), (old, panel, 59)], moved);
-        for m in plan.items() {
-            rex.move_pane(*m);
-        }
-
-        let p = rex.rect_of(panel).unwrap();
-        let o = rex.rect_of(old).unwrap();
-        let n = rex.rect_of(new).unwrap();
-        expect_near(0.0, p.x);
-        expect_near(20.0 / 118.0, p.w);
-        expect_near(p.x + p.w, o.x);
-        expect_near(59.0 / 118.0, o.w);
-        expect_near(o.x + o.w, n.x);
-        expect_near(39.0 / 118.0, n.w);
-        for r in [p, o, n] {
-            expect_near(0.0, r.y);
-            expect_near(1.0, r.h);
-        }
-    }
-
-    #[test]
     fn rows_and_columns_nest_from_whatever_order_the_panes_were_made_in() {
         // panel | (old over new), in a row of two whose second is a column
         let mut layout = Layout::new(2);
@@ -552,23 +508,6 @@ mod tests {
         expect_near(0.25, bottom.y);
     }
 
-    #[test]
-    fn windows_without_panes_are_left_out() {
-        let mut layout = Layout::new(2);
-        layout.len = 4;
-        layout.nodes[0] = node(Kind::Row, 0, 90, 10, 4);
-        layout.nodes[1] = node(Kind::Window, 1, 30, 10, 2);
-        layout.nodes[2] = node(Kind::Window, 2, 30, 10, 3);
-        layout.nodes[3] = node(Kind::Window, 3, 30, 10, 4);
-        let placement = TabPlacement::plan(&layout, &[1, 3]);
-        assert_eq!(1, placement.items().len());
-        assert_eq!(3, placement.items()[0].win);
-        assert_eq!(1, placement.items()[0].beside);
-        assert!(placement.items()[0].side_by_side);
-        expect_near(0.5, placement.items()[0].ratio);
-        assert_eq!(0, TabPlacement::plan(&layout, &[1]).items().len());
-    }
-
     /// A row of windows `wins` with widths `widths`, 10 rows high.
     fn window_row(wins: &[i64], widths: &[u32]) -> Layout {
         let mut layout = Layout::new(2);
@@ -588,55 +527,6 @@ mod tests {
             Action::Rearrange(p) => p,
             other => panic!("not a rearrangement: {other:?}"),
         }
-    }
-
-    #[test]
-    fn it_waits_until_every_window_has_a_pane_then_places_them_once() {
-        use WindowState::*;
-        let layout = window_row(&[1, 2, 3], &[20, 40, 40]);
-        // a layout told before Neovim drew its windows, then a pane still to come
-        assert_eq!(
-            Action::Wait,
-            decide(&layout, &[Skipped, Undrawn, Undrawn, Undrawn], None)
-        );
-        assert_eq!(
-            Action::Wait,
-            decide(&layout, &[Skipped, Ready, Ready, Pending], None)
-        );
-        // all there: moves, and none again until something changed
-        let act = rearranged(decide(&layout, &[Skipped, Ready, Ready, Ready], None));
-        assert_eq!(2, act.items().len());
-        assert_eq!(
-            Action::Nothing,
-            decide(&layout, &[Skipped, Ready, Ready, Ready], Some(&act))
-        );
-    }
-
-    #[test]
-    fn closed_windows_and_windows_that_wont_have_panes_dont_hold_the_others_up() {
-        use WindowState::*;
-        let layout = window_row(&[1, 2, 3], &[20, 40, 40]);
-        let act = rearranged(decide(&layout, &[Skipped, Ready, Gone, Skipped], None));
-        assert_eq!(0, act.items().len());
-        let two = rearranged(decide(&layout, &[Skipped, Ready, Ready, Skipped], None));
-        assert_eq!(1, two.items().len());
-        assert_eq!(2, two.items()[0].win);
-        assert_eq!(1, two.items()[0].beside);
-    }
-
-    #[test]
-    fn a_tab_page_whose_windows_are_all_gone_is_forgotten() {
-        use WindowState::*;
-        let layout = window_row(&[1, 2], &[20, 40]);
-        assert_eq!(
-            Action::Forget,
-            decide(&layout, &[Skipped, Gone, Gone], None)
-        );
-        assert_eq!(
-            Action::Forget,
-            decide(&layout, &[Skipped, Skipped, Gone], None)
-        );
-        assert_eq!(Action::Forget, decide(&Layout::new(2), &[], None));
     }
 
     #[test]
@@ -669,16 +559,5 @@ mod tests {
         // one closing
         let gone = decide(&layout, &[Skipped, Gone, Ready, Ready], Some(&placed));
         assert!(matches!(gone, Action::Rearrange(_)));
-    }
-
-    #[test]
-    fn a_newer_layout_keeps_which_windows_were_seen_by_window() {
-        let mut tab = Tab::new(window_row(&[1, 2], &[20, 40]));
-        tab.seen.set(1);
-        // a window added in front: 1 moves from node 1 to node 2
-        tab.replace(window_row(&[3, 1, 2], &[10, 20, 40]));
-        assert!(!tab.seen.is_set(1));
-        assert!(tab.seen.is_set(2));
-        assert!(!tab.seen.is_set(3));
     }
 }

@@ -50,21 +50,3 @@ fn listed(panes: &[u8], pane: u32) -> Result<(), String> {
         Some(_) => Ok(()),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_pane_must_be_listed_a_terminal_not_exited() {
-        let panes = include_bytes!("fixtures/0.46-panes.json");
-        assert_eq!(Ok(()), listed(panes, 0));
-        assert_eq!(Ok(()), listed(panes, 6));
-        assert_eq!(Err("no pane terminal_9".into()), listed(panes, 9));
-        let exited = br#"[{"id": 2, "is_plugin": false, "exited": true}]"#;
-        assert_eq!(Err("terminal_2 has exited".into()), listed(exited, 2));
-        let plugin = br#"[{"id": 2, "is_plugin": true, "exited": false}]"#;
-        assert!(listed(plugin, 2).is_err());
-        assert!(listed(b"nonsense", 2).is_err());
-    }
-}

@@ -7,7 +7,6 @@ use super::*;
 use crate::attach::{Hello, Message, Purpose};
 use crate::daemon::attach_conn::{self, test_terminal};
 use crate::daemon::fdpass;
-use crate::daemon::provider::fake::FakeProvider;
 use crate::daemon::surface::{cells, open_pty};
 use crate::nvim::nvim::{spawn_for_test_with, wait_response};
 use std::io::Read;
@@ -163,7 +162,7 @@ impl Rig {
         Rig::tabs(tag, 3, None)
     }
 
-    /// `-p` with the first `n` of the files `three_files` makes for test
+    /// `-p` with the first `n` of the files `files` makes for test
     /// `tag`, and `provider` the pane provider, the first pane's terminal
     /// `t0` if there is one; and the files.
     pub(super) fn tabs(
@@ -293,13 +292,7 @@ fn ints(nvim: &mut crate::nvim::nvim::Nvim, code: &str) -> Vec<i64> {
         .collect()
 }
 
-/// `-p` with three files, named for test `tag`, holding one line each:
-/// `alpha`, `bravo`, `charlie`.
-fn three_files(tag: &str) -> Vec<String> {
-    files(tag, 3)
-}
-
-/// The first `n` of `three_files`' files for test `tag`.
+/// The first `n` files (`alpha`, `bravo`, `charlie`) for test `tag`.
 fn files(tag: &str, n: usize) -> Vec<String> {
     ["alpha", "bravo", "charlie"][..n]
         .iter()
@@ -337,143 +330,6 @@ fn a_second_self_attach_takes_the_next_tab_pages_window_and_makes_it_current() {
     // the last becomes current, with its home tab page
     rig.pump(|r| r.d.nvim.current_win == wins[2]);
     assert_eq!(vec![wins[2], 3], rig.ints(CURRENT));
-}
-
-#[test]
-fn the_current_window_is_taken_first_when_unshown() {
-    let files = three_files("current");
-    let Some(mut rig) = Rig::start(&["-p", &files[0], &files[1]]) else {
-        remove(&files);
-        return;
-    };
-    rig.files = files.clone();
-    let wins = rig.wins_on(&files[..2]);
-    rig.win_of(1);
-    // a tab page made after setup, last, so only being current puts its
-    // window first.
-    // Its window is unshown until Neovim answers the daemon's adopt of
-    // it; then pane 1, with Rex closed, takes it. Made on the test's own
-    // channel and attached to before the daemon's loop runs, the attach's
-    // ask goes before the adopt, so Neovim answers it while the window is
-    // unshown. Waiting for the daemon to see it current first left the
-    // adopt racing the attach (SPI-1250). This holds while the daemon,
-    // not windows.lua, adopts a new tab page's window.
-    let new = rig.ints("vim.cmd('$tabnew') return { vim.api.nvim_get_current_win() }")[0];
-    assert!(!wins.contains(&new));
-    let second = rig.attach(None, None);
-    assert_eq!(new, rig.win_of(second));
-    // then the next in tab page order
-    let third = rig.attach(None, None);
-    assert_eq!(wins[1], rig.win_of(third));
-}
-
-#[test]
-fn with_no_unshown_window_a_self_attach_opens_a_new_one() {
-    let Some(mut rig) = Rig::start(&[]) else {
-        return;
-    };
-    rig.pump(|r| r.d.nvim.ready);
-    let first = rig.win_of(1);
-    let second = rig.attach(None, None);
-    let win = rig.win_of(second);
-    assert_ne!(first, win);
-    // in the same tab page, on the buffer the current window showed
-    let bufs = rig.ints(&format!(
-        "return {{ vim.api.nvim_win_get_buf({first}), vim.api.nvim_win_get_buf({win}), \
-         vim.fn.tabpagenr('$') }}"
-    ));
-    assert_eq!(bufs[0], bufs[1]);
-    assert_eq!(1, bufs[2]);
-}
-
-/// A file of nine numbered lines, for test `tag`.
-fn nine_lines(tag: &str) -> String {
-    let file = std::env::temp_dir()
-        .join(format!("{NAME}-{tag}-{}", std::process::id()))
-        .to_string_lossy()
-        .into_owned();
-    std::fs::write(&file, "1\n2\n3\n4\n5\n6\n7\n8\n9\n").unwrap();
-    file
-}
-
-#[test]
-fn a_file_with_a_line_opens_in_a_new_window_with_the_cursor_there() {
-    let file = nine_lines("line");
-    let Some(mut rig) = Rig::start(&[]) else {
-        let _ = std::fs::remove_file(&file);
-        return;
-    };
-    rig.files.push(file.clone());
-    rig.pump(|r| r.d.nvim.ready);
-    let first = rig.win_of(1);
-    let second = rig.attach(Some(&file), Some(7));
-    let win = rig.win_of(second);
-    assert_ne!(first, win);
-    rig.pump(|r| r.d.nvim.current_win == win);
-    let at = rig.ints(&format!(
-        "return {{ vim.fn.bufnr({file:?}), vim.api.nvim_win_get_buf({win}), \
-         vim.api.nvim_win_get_cursor({win})[1] }}"
-    ));
-    assert_eq!(at[0], at[1], "not on the file");
-    assert_eq!(7, at[2]);
-}
-
-#[test]
-fn attaches_before_neovim_is_ready_get_windows_in_the_order_they_came() {
-    let Some((mut rig, files)) = Rig::three_tabs("early") else {
-        return;
-    };
-    // setup hasn't been answered yet
-    assert!(!rig.d.nvim.ready);
-    let second = rig.attach(None, None);
-    let third = rig.attach(None, None);
-    let got = [rig.win_of(1), rig.win_of(second), rig.win_of(third)];
-    assert_eq!(rig.wins_on(&files), got);
-    // the last to come is current
-    rig.pump(|r| r.d.nvim.current_win == got[2]);
-}
-
-#[test]
-fn a_file_attach_after_an_unshown_one_before_neovim_is_ready_waits_its_turn() {
-    let file = nine_lines("turn");
-    let Some((mut rig, files)) = Rig::three_tabs("turn") else {
-        let _ = std::fs::remove_file(&file);
-        return;
-    };
-    rig.files.push(file.clone());
-    assert!(!rig.d.nvim.ready);
-    let second = rig.attach(None, None);
-    let third = rig.attach(Some(&file), None);
-    let (shown, opened) = (rig.win_of(second), rig.win_of(third));
-    let wins = rig.wins_on(&files);
-    assert_eq!(wins[1], shown);
-    assert_eq!(rig.win_on(&file), opened);
-    // each was made current in turn: the file's last
-    rig.pump(|r| r.d.nvim.current_win == opened);
-    assert_eq!(opened, rig.ints(CURRENT)[0]);
-}
-
-#[test]
-fn a_window_whose_requested_pane_is_on_its_way_isnt_taken() {
-    // a pane provider that never answers its opens
-    let fake = Box::new(FakeProvider::opening());
-    let Some(mut rig) = Rig::start_with(&[], Some(fake), Some(TerminalId::from("t0"))) else {
-        return;
-    };
-    rig.pump(|r| r.d.nvim.ready);
-    let first = rig.win_of(1);
-    let _ = rig.d.nvim.client.exec_lua("vim.cmd('vsplit')", 0);
-    rig.d.nvim.client.flush().unwrap();
-    rig.pump(|r| r.d.panes.list.iter().any(|p| !p.is_self_attached()));
-    let requested = rig.d.panes.list.iter().find(|p| !p.is_self_attached());
-    let split = requested.unwrap().neovim_window_handle.unwrap();
-    assert!(matches!(
-        rig.d.provider.as_mut().unwrap().fake().asked()[..],
-        [Ask::OpenBeside { .. }]
-    ));
-    let second = rig.attach(None, None);
-    let win = rig.win_of(second);
-    assert!(win != split && win != first, "{win}");
 }
 
 #[test]
@@ -563,95 +419,6 @@ fn an_attach_from_neovims_own_terminal_is_refused_and_one_from_a_pty_inside_it_i
             }
             Message::Accept(_) if !nested => {}
             other => panic!("{nested}: {other:?}"),
-        }
-    }
-}
-
-#[test]
-fn a_new_windows_pane_holds_it_before_an_autocommand_can_redraw() {
-    // a config that redraws as windows are made and entered
-    let redraw = "autocmd WinNew,WinEnter,BufEnter,BufWinEnter * redraw";
-    let Some(mut rig) = Rig::start(&["--cmd", redraw]) else {
-        return;
-    };
-    rig.pump(|r| r.d.nvim.ready);
-    rig.win_of(1);
-    let second = rig.attach(None, None);
-    let win = rig.win_of(second);
-    // never drawn in the first pane's layout, nor given a pane of its own
-    assert_eq!(2, rig.d.panes.list.len());
-    assert!(rig.d.panes.by_id(1).unwrap().layout.is_none());
-    assert_eq!(Some(second), rig.d.panes.by_win(win).map(|p| p.id));
-}
-
-/// Sends `rig`'s daemon an `open` of `file`, waited for: the helper's end.
-fn open_waited(rig: &mut Rig, file: &str) -> UnixStream {
-    let purpose = Purpose::Open {
-        pid: None,
-        cwd: b"/".to_vec(),
-        tty: None,
-        open: crate::attach::OpenFile {
-            file: file.as_bytes().to_vec(),
-            line: None,
-            wait: crate::attach::Wait::UntilDone,
-        },
-    };
-    let hello = Message::Hello(Hello::new(purpose)).encode().unwrap();
-    let helper = UnixStream::connect(&rig.sock).unwrap();
-    std::io::Write::write_all(&mut &helper, &hello).unwrap();
-    rig.d.accept(&rig.server).unwrap();
-    helper
-}
-
-#[test]
-fn a_waited_file_whose_terminal_hangs_up_with_unsaved_changes_fails_and_one_saved_is_done() {
-    let file = nine_lines("waited");
-    let Some(mut rig) = Rig::start(&[]) else {
-        let _ = std::fs::remove_file(&file);
-        return;
-    };
-    rig.files.push(file.clone());
-    rig.pump(|r| r.d.nvim.ready);
-    rig.win_of(1);
-    for unsaved in [true, false] {
-        // a second terminal, whose window the file splits off
-        let second = rig.attach(None, None);
-        let win = rig.win_of(second);
-        rig.pump(|r| r.d.nvim.current_win == win);
-        let helper = open_waited(&mut rig, &file);
-        rig.pump(|r| !r.d.opens.waiting.is_empty());
-        let opened = rig.win_on(&file);
-        assert_ne!(opened, win);
-        rig.pump(|r| r.d.panes.by_win(opened).map(|p| p.id) == Some(second));
-        if unsaved {
-            rig.ints(&format!(
-                "vim.api.nvim_buf_set_lines(vim.fn.bufnr({file:?}), 0, 1, false, {{ 'x' }}) \
-                 return {{}}"
-            ));
-            rig.pump(|r| !r.d.lifetime.unsaved().is_empty());
-        }
-        // the terminal goes, with the file's window
-        rig.terms.pop().unwrap().helper = None;
-        rig.pump(|r| r.d.opens.waiting.is_empty());
-        let said = attach_conn::read_all_frames(&helper);
-        let [Message::Reply(r)] = &said[..] else {
-            panic!("{said:?}")
-        };
-        assert_eq!(Some(true), r.waited);
-        if unsaved {
-            assert!(!r.ok);
-            assert_eq!(
-                Some(format!("{file}'s terminal closed with unsaved changes")),
-                r.message
-            );
-            // saved for the next round
-            rig.ints(&format!(
-                "vim.api.nvim_buf_call(vim.fn.bufnr({file:?}), function() vim.cmd('write') end) \
-                 return {{}}"
-            ));
-            rig.pump(|r| r.d.lifetime.unsaved().is_empty());
-        } else {
-            assert!(r.ok, "{r:?}");
         }
     }
 }

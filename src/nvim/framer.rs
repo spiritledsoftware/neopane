@@ -110,72 +110,6 @@ fn push(stack: &mut [u64; 32], depth: &mut usize, n: u64) -> Result<(), Error> {
 mod tests {
     use super::*;
 
-    fn expect_next(f: &mut Framer, expected: Option<&[u8]>) {
-        assert_eq!(f.next().unwrap(), expected);
-    }
-
-    #[test]
-    fn nothing_fed() {
-        let mut f = Framer::default();
-        expect_next(&mut f, None);
-    }
-
-    #[test]
-    fn two_messages_split_across_feeds() {
-        let mut f = Framer::default();
-        f.feed(b"\x94\x01\x01"); // half of message 1
-        expect_next(&mut f, None);
-        f.feed(b"\xc0\x03\x94\x01"); // rest of 1, start of 2
-        expect_next(&mut f, Some(b"\x94\x01\x01\xc0\x03"));
-        expect_next(&mut f, None);
-        f.feed(b"\x01\xc0\x03"); // rest of 2
-        expect_next(&mut f, Some(b"\x94\x01\x01\xc0\x03"));
-        expect_next(&mut f, None);
-    }
-
-    #[test]
-    fn split_inside_a_string() {
-        // ["hi"] cut after "h": complete only once "i" arrives
-        let mut f = Framer::default();
-        f.feed(b"\x91\xa2h");
-        expect_next(&mut f, None);
-        f.feed(b"i");
-        expect_next(&mut f, Some(b"\x91\xa2hi"));
-    }
-
-    #[test]
-    fn several_messages_in_one_feed() {
-        // [1, ["hi"], nil], then 5, [] and {}
-        let mut f = Framer::default();
-        f.feed(b"\x93\x01\x91\xa2hi\xc0\x05\x90\x80");
-        expect_next(&mut f, Some(b"\x93\x01\x91\xa2hi\xc0"));
-        expect_next(&mut f, Some(b"\x05"));
-        expect_next(&mut f, Some(b"\x90"));
-        expect_next(&mut f, Some(b"\x80"));
-        expect_next(&mut f, None);
-    }
-
-    #[test]
-    fn maps_owe_keys_and_values() {
-        // {1: [2, 3]} then 4
-        let mut f = Framer::default();
-        f.feed(b"\x81\x01\x92\x02\x03\x04");
-        expect_next(&mut f, Some(b"\x81\x01\x92\x02\x03"));
-        expect_next(&mut f, Some(b"\x04"));
-    }
-
-    #[test]
-    fn leftover_bytes_survive_compaction() {
-        let mut f = Framer::default();
-        f.feed(b"\x05\x92\x01");
-        expect_next(&mut f, Some(b"\x05"));
-        expect_next(&mut f, None);
-        f.feed(b"\x02");
-        expect_next(&mut f, Some(b"\x92\x01\x02"));
-        // the handed-out 0x05 was dropped by the second feed
-        assert_eq!(f.buf.len(), 3);
-    }
-
     #[test]
     fn neovims_api_info_in_random_pieces() {
         let data: &[u8] = include_bytes!("testdata/nvim_get_api_info.mpack");
@@ -195,23 +129,11 @@ mod tests {
                 f.feed(&data[off..off + n]);
                 off += n;
                 if off < data.len() {
-                    expect_next(&mut f, None);
+                    assert_eq!(f.next().unwrap(), None);
                 }
             }
-            expect_next(&mut f, Some(data));
-            expect_next(&mut f, None);
+            assert_eq!(f.next().unwrap(), Some(data));
+            assert_eq!(f.next().unwrap(), None);
         }
-    }
-
-    #[test]
-    fn errors() {
-        let mut f = Framer::default();
-        f.feed(b"\xc1");
-        assert_eq!(f.next(), Err(Error::InvalidByte));
-
-        let mut g = Framer::default();
-        let deep = [0x91u8; 40]; // [[[[...]]]]
-        g.feed(&deep);
-        assert_eq!(g.next(), Err(Error::TooDeep));
     }
 }

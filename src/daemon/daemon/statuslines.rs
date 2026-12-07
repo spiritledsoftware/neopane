@@ -37,12 +37,6 @@ impl OneAsk {
         self.in_flight = None;
         Some(std::mem::take(&mut self.again))
     }
-
-    /// The ask in flight.
-    #[cfg(test)]
-    pub(crate) fn in_flight(&self) -> Option<u32> {
-        self.in_flight
-    }
 }
 
 impl Daemon {

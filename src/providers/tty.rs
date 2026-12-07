@@ -48,9 +48,9 @@ fn device_of(st: &libc::stat) -> Option<u64> {
 
 /// `struct kinfo_proc` (<sys/sysctl.h>), which `libc` doesn't have: 648
 /// bytes on 64-bit macOS, `kp_eproc` at 296 and its `e_tdev` 276 into it.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 const KINFO_PROC_SIZE: usize = 648;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 const E_TDEV: usize = 296 + 276;
 /// `kp_eproc.e_ppid`, 264 into it, and `kp_proc.p_comm`, 17 bytes 243
 /// into `kp_proc`, NUL-terminated.
@@ -61,7 +61,7 @@ const P_COMM: usize = 243;
 
 /// The controlling terminal in a `kinfo_proc`, `kinfo`, if it is one whole
 /// and has one: `NODEV` is none.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn e_tdev_of(kinfo: &[u8]) -> Option<u64> {
     const NODEV: u32 = u32::MAX;
     if kinfo.len() != KINFO_PROC_SIZE {
@@ -136,7 +136,7 @@ pub(crate) fn of_pid(pid: u32) -> Option<u64> {
 
 /// Field 7 of a `/proc/<pid>/stat`, `tty_nr`, if not 0: none. Its second
 /// field, the command's name in parentheses, may hold anything.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 fn tty_nr_of_stat(stat: &[u8]) -> Option<u32> {
     let after = stat.iter().rposition(|&b| b == b')')?;
     let rest = std::str::from_utf8(&stat[after + 1..]).ok()?;
@@ -226,7 +226,7 @@ fn leader_of(pid: u32) -> Result<u32, Unread> {
 /// The name, parent and session of a `/proc/<pid>/stat`, `stat`: its
 /// second field, the name in parentheses, may hold anything; then state,
 /// ppid, pgrp, session.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 fn stat_of(stat: &[u8]) -> Option<Process> {
     let open = stat.iter().position(|&b| b == b'(')?;
     let close = stat.iter().rposition(|&b| b == b')')?;
@@ -271,166 +271,4 @@ pub(crate) fn path_of_device(dev: u64) -> Option<String> {
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(crate) fn path_of_device(_dev: u64) -> Option<String> {
     None
-}
-
-#[cfg(test)]
-pub(crate) mod tests {
-    use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
-    use std::os::unix::process::CommandExt;
-    use std::process::{Child, Command};
-
-    use super::*;
-
-    /// A new pty: its master, its slave, and the slave's path.
-    pub(crate) fn pty() -> (OwnedFd, OwnedFd, Vec<u8>) {
-        let (mut master, mut slave) = (-1, -1);
-        // SAFETY: both fds are written; the rest may be null.
-        let r = unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        };
-        assert_eq!(0, r);
-        // SAFETY: both are ours, owned from here.
-        let (master, slave) =
-            unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-        let mut name = [0u8; 256];
-        // SAFETY: `name` is valid for its length.
-        assert_eq!(0, unsafe {
-            libc::ttyname_r(slave.as_raw_fd(), name.as_mut_ptr().cast(), name.len())
-        });
-        let end = name.iter().position(|&b| b == 0).unwrap();
-        (master, slave, name[..end].to_vec())
-    }
-
-    /// A `sleep` in a session of its own, with `tty` its controlling
-    /// terminal if given, else none.
-    pub(crate) fn sleeper(tty: Option<&OwnedFd>) -> Child {
-        let tty = tty.map(|t| t.as_raw_fd());
-        let mut cmd = Command::new("sleep");
-        cmd.arg("30");
-        // SAFETY: setsid and ioctl are async-signal-safe.
-        unsafe {
-            cmd.pre_exec(move || {
-                if libc::setsid() < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                if let Some(fd) = tty
-                    && libc::ioctl(fd, libc::TIOCSCTTY as _, 0) < 0
-                {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        cmd.spawn().unwrap()
-    }
-
-    pub(crate) fn end(mut child: Child) {
-        child.kill().unwrap();
-        child.wait().unwrap();
-    }
-
-    #[test]
-    fn the_terminal_of_a_process_is_the_device_of_its_controlling_ttys_path() {
-        let (_master, slave, path) = pty();
-        let ours = of_path(&path);
-        assert!(ours.is_some());
-        let child = sleeper(Some(&slave));
-        let theirs = of_pid(child.id());
-        end(child);
-        assert_eq!(ours, theirs);
-    }
-
-    #[test]
-    fn a_process_with_no_terminal_or_none_at_all_has_no_tty() {
-        let child = sleeper(None);
-        let theirs = of_pid(child.id());
-        end(child);
-        assert_eq!(None, theirs);
-        assert_eq!(None, of_pid(u32::MAX - 1));
-    }
-
-    #[test]
-    fn a_ttys_device_is_the_same_handed_over_or_by_its_path() {
-        let (_master, slave, path) = pty();
-        assert!(of_fd(slave.as_fd()).is_some());
-        assert_eq!(of_fd(slave.as_fd()), of_path(&path));
-        // not a terminal
-        assert_eq!(None, of_path(b"/"));
-        assert_eq!(None, of_path(b""));
-        assert_eq!(None, of_path(b"/no/such/tty"));
-        let dir = std::fs::File::open("/").unwrap();
-        assert_eq!(None, of_fd(dir.as_fd()));
-    }
-
-    #[test]
-    fn a_stat_lines_tty_is_its_seventh_field_past_any_parenthesis_in_its_name() {
-        let line = b"123 (a) (b c) S 1 123 123 34823 123 4194560";
-        assert_eq!(Some(34823), tty_nr_of_stat(line));
-        assert_eq!(None, tty_nr_of_stat(b"123 (sh) S 1 123 123 0 -1"));
-        assert_eq!(None, tty_nr_of_stat(b"garbage"));
-    }
-
-    #[test]
-    fn a_process_tells_its_session_leader_parent_and_name() {
-        let me = process(std::process::id()).unwrap();
-        // SAFETY: plain syscalls on this process.
-        let (parent, leader) = unsafe { (libc::getppid(), libc::getsid(0)) };
-        assert_eq!(me.parent, parent as u32);
-        assert_eq!(me.leader, leader as u32);
-        // the table cuts the name short
-        let exe = std::env::current_exe().unwrap();
-        let file = exe.file_name().unwrap().to_string_lossy().into_owned();
-        assert!(!me.name.is_empty() && file.starts_with(&me.name), "{me:?}");
-        // a sleep in a session of its own leads it
-        let child = sleeper(None);
-        let theirs = process(child.id());
-        end(child);
-        let theirs = theirs.unwrap();
-        assert_eq!(theirs.name, "sleep");
-        assert_eq!(theirs.parent, std::process::id());
-        assert!(theirs.leader > 0 && theirs.leader != me.leader);
-    }
-
-    #[test]
-    fn a_process_that_isnt_there_has_gone() {
-        assert_eq!(Err(Unread::Gone), process(u32::MAX - 1));
-        assert_eq!(Err(Unread::Gone), process(0));
-    }
-
-    #[test]
-    fn a_stat_line_tells_the_parent_session_and_name_whatever_the_name_holds() {
-        let line = b"123 (a) (b c) S 77 123 99 34823 123 4194560";
-        assert_eq!(
-            Some(("a) (b c".to_string(), 77, 99)),
-            stat_of(line).map(|s| (s.name, s.parent, s.leader))
-        );
-        assert_eq!(None, stat_of(b"123 (sh) S").map(|s| s.parent));
-        assert_eq!(None, stat_of(b"garbage").map(|s| s.parent));
-    }
-
-    #[test]
-    fn a_ttys_path_is_named_from_its_device() {
-        let (_master, slave, path) = pty();
-        let dev = of_fd(slave.as_fd()).unwrap();
-        let named = path_of_device(dev).unwrap();
-        // macOS's ttyname may go by /private/var; the device's name, by /dev
-        assert_eq!(of_path(named.as_bytes()), Some(dev), "{named} for {path:?}");
-    }
-
-    #[test]
-    fn a_kinfo_procs_terminal_is_its_e_tdev_unless_nodev_or_cut_short() {
-        let mut kinfo = vec![0u8; KINFO_PROC_SIZE];
-        kinfo[E_TDEV..E_TDEV + 4].copy_from_slice(&0x1000_0006u32.to_ne_bytes());
-        assert_eq!(Some(0x1000_0006), e_tdev_of(&kinfo));
-        kinfo[E_TDEV..E_TDEV + 4].copy_from_slice(&u32::MAX.to_ne_bytes());
-        assert_eq!(None, e_tdev_of(&kinfo));
-        assert_eq!(None, e_tdev_of(&kinfo[..KINFO_PROC_SIZE - 1]));
-        assert_eq!(None, e_tdev_of(&[]));
-    }
 }

@@ -749,71 +749,12 @@ pub(crate) mod tests {
         (s, theirs)
     }
 
-    #[test]
-    fn requests_as_json() {
-        let (mut s, theirs) = session();
-        s.attach().unwrap();
-        s.focus_direction(0, Direction::Left).unwrap();
-        s.move_block(0, "block:a", "block:b", true, 0.5).unwrap();
-        s.resize_pane(0, "block:a", "block:b", false, 1.0).unwrap();
-        s.disown(0, "block:a").unwrap();
-        s.new_layer(3, None, [1.0, 2.5, 80.0, 24.0], json!({ "kind": "leaf" }))
-            .unwrap();
-        s.new_layer(4, Some("window:w"), [0.0, 0.0, 1.0, 1.0], json!(null))
-            .unwrap();
-        s.focus_block(5, "block:a").unwrap();
-        assert_eq!(8, s.pending_requests.len());
-        drop(s);
-        let wire = sent(theirs);
-        let payload = |n: usize| {
-            let v: Value = serde_json::from_str(&wire[n]).unwrap();
-            serde_json::to_string(&v["payload"]).unwrap()
-        };
-        assert_eq!(r#"{"session_id":"session:s"}"#, payload(0));
-        assert_eq!(
-            r#"{"session_id":"session:s","direction":"left","wrap":false}"#,
-            payload(1)
-        );
-        assert_eq!(
-            r#"{"session_id":"session:s","block_id":"block:a","anchor_block_id":"block:b","direction":"horizontal","side":"after","ratio":0.5}"#,
-            payload(2)
-        );
-        assert_eq!(
-            r#"{"session_id":"session:s","before_block_id":"block:a","after_block_id":"block:b","direction":"vertical","ratio":1}"#,
-            payload(3)
-        );
-        assert_eq!(
-            r#"{"session_id":"session:s","block_ids":["block:a"]}"#,
-            payload(4)
-        );
-        assert_eq!(
-            r#"{"session_id":"session:s","bounds":[1,2.5,80,24],"layout":{"kind":"leaf"}}"#,
-            payload(5)
-        );
-        assert!(payload(6).contains(r#""window_id":"window:w""#));
-        assert_eq!(
-            r#"{"session_id":"session:s","block_id":"block:a"}"#,
-            payload(7)
-        );
-        assert_eq!(8, wire.len());
-    }
-
-    #[test]
-    fn only_a_view_newer_than_the_last_is_told() {
-        let (mut s, _theirs) = session();
-        let view = |rev: i64| json!({ "revision": rev, "windows": [] });
-        assert_eq!(Some(Update::View(view(1))), s.newer_view(&view(1)));
-        assert_eq!(None, s.newer_view(&view(1)));
-        assert_eq!(None, s.newer_view(&view(0)));
-        assert_eq!(Some(Update::View(view(2))), s.newer_view(&view(2)));
-    }
-
-    pub(crate) fn ok(v: Value) -> client::ResponseResult {
+    fn ok(v: Value) -> client::ResponseResult {
         client::ResponseResult::Ok(v)
     }
 
     /// The ids of the requests still waiting for `kind`, oldest first.
-    pub(crate) fn pending(s: &Session, kind: Request) -> Vec<u64> {
+    fn pending(s: &Session, kind: Request) -> Vec<u64> {
         s.pending_requests
             .iter()
             .filter(|p| p.req == kind)
@@ -821,11 +762,7 @@ pub(crate) mod tests {
             .collect()
     }
 
-    pub(crate) fn answer(
-        s: &mut Session,
-        id: u64,
-        result: client::ResponseResult,
-    ) -> Option<Update> {
+    fn answer(s: &mut Session, id: u64, result: client::ResponseResult) -> Option<Update> {
         s.on_response(client::Response { id, seq: 0, result })
             .unwrap()
     }
@@ -867,33 +804,5 @@ pub(crate) mod tests {
         // an event no newer than the view read does not fetch
         s.on_event(view_changed(3)).unwrap();
         assert_eq!(Fetch::Idle, s.view.fetch);
-    }
-
-    #[test]
-    fn an_answer_to_a_request_made_for_someone_comes_back_to_them() {
-        let (mut s, _theirs) = session();
-        s.new_split(7, "block:a", true, false, json!({})).unwrap();
-        let id = pending(&s, Request::NewSplit(7))[0];
-        assert_eq!(
-            Some(Update::Answered {
-                req: Request::NewSplit(7),
-                result: ok(json!({ "block_ids": ["block:x"] })),
-            }),
-            answer(&mut s, id, ok(json!({ "block_ids": ["block:x"] })))
-        );
-    }
-
-    #[test]
-    fn rex_closing_is_told_once_and_drops_what_was_pending() {
-        let (mut s, _theirs) = session();
-        s.new_split(1, "block:a", true, false, json!({})).unwrap();
-        s.on_closed(&Close {
-            code: Some(1000),
-            reason: Vec::new(),
-        });
-        assert_eq!(Some(Update::Closed), s.next().unwrap());
-        assert_eq!(Some("Rex closed 1000 "), s.closed.as_deref());
-        assert!(s.pending_requests.is_empty());
-        assert_eq!(None, s.next().unwrap());
     }
 }

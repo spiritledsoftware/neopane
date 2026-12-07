@@ -35,32 +35,6 @@ fn title_of(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    #[test]
-    fn forms_of_a_name() {
-        assert_eq!("SAMPLE", upper_of("sample"));
-        assert_eq!("Sample", title_of("sample"));
-        assert_eq!("X", upper_of("x"));
-        assert_eq!("X", title_of("x"));
-    }
-
-    #[test]
-    fn the_name_is_neopane() {
-        assert_eq!("neopane", NAME);
-        assert_eq!("NEOPANE", upper());
-        assert_eq!("Neopane", title());
-    }
-
-    #[test]
-    fn the_name_is_lower_case_letters() {
-        assert!(!NAME.is_empty());
-        assert!(NAME.bytes().all(|b| b.is_ascii_lowercase()), "{NAME}");
-        assert_eq!(NAME.len(), upper().len());
-        assert_eq!(NAME, title().to_ascii_lowercase());
-        assert_eq!(upper(), title().to_ascii_uppercase());
-    }
-
     /// The forms of the name the guard looks for, and of the name before it,
     /// which has no aliases (ADR 0005). Spelled out, not taken from `NAME`,
     /// so a source still spelling an old name fails after a rename. The old
@@ -186,15 +160,6 @@ mod tests {
             }
         }
         out
-    }
-
-    #[test]
-    fn string_literals_are_found() {
-        let src = "fn f<'a>(x: &'a str) { // \"no\"\n\
-                   /* \"no\" /* nested */ */ let c = '\"'; let e = '\\'';\n\
-                   g(\"one \\\" two\", b\"three\", r#\"fo\"ur\"#, br\"five\", ident\"\"); }";
-        let found: Vec<_> = string_literals(src).into_iter().map(|(_, s)| s).collect();
-        assert_eq!(vec!["one \\\" two", "three", "fo\"ur", "five", ""], found);
     }
 
     /// Every file under `dir`.

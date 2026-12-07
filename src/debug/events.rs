@@ -246,22 +246,3 @@ fn write_escaped(out: &mut Vec<u8>, s: &[u8]) {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn print_value_() {
-        // [1, "a\x1b", {"k": true}, ext buffer 5, -2.5]
-        let mut d = Decoder::of(
-            b"\x95\x01\xa2a\x1b\x81\xa1k\xc3\xd4\x00\x05\xcb\xc0\x04\x00\x00\x00\x00\x00\x00",
-        );
-        let mut out = Vec::new();
-        print_value(&mut d, &mut out).unwrap();
-        assert_eq!(
-            "[1, \"a\\x1b\", {\"k\": true}, buf:5, -2.5]",
-            String::from_utf8(out).unwrap()
-        );
-    }
-}

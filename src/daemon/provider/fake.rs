@@ -2,35 +2,18 @@
 //! records every ask, and answers or tells only what a test hands it.
 
 use std::collections::VecDeque;
-use std::time::Duration;
 
 use super::{
     Answer, Ask, AskId, Capability, CapabilitySet, Outcome, PaneProvider, ProviderEvent, TerminalId,
 };
-
-/// What a test runs with each ask.
-pub(crate) type OnAsk = Box<dyn FnMut(&Ask)>;
 
 #[derive(Default)]
 pub(crate) struct FakeProvider {
     pub caps: CapabilitySet,
     /// Every ask, oldest first.
     pub asks: Vec<(AskId, Ask)>,
-    /// The size its terminals start at before they're laid out, if any.
-    pub unlaid: Option<[u32; 2]>,
-    /// Its timeout for every capability, if not the default.
-    pub timeout: Option<std::time::Duration>,
-    /// Its attach timeout, if not the default.
-    pub attach_timeout: Option<Duration>,
     /// Its context variables.
     pub context: &'static [&'static str],
-    /// Its `find` variables.
-    pub find_vars: &'static [&'static str],
-    /// Whether it is a pair, and whether its `find` wants the pane title.
-    pub pair: bool,
-    pub wants_title: bool,
-    /// Run with each ask as it is asked.
-    pub on_ask: Option<OnAsk>,
     events: VecDeque<ProviderEvent>,
 }
 
@@ -97,14 +80,7 @@ impl PaneProvider for FakeProvider {
         self.caps
     }
 
-    fn timeout(&self, cap: Capability) -> std::time::Duration {
-        self.timeout.unwrap_or(cap.default_timeout())
-    }
-
     fn ask(&mut self, id: AskId, ask: Ask) {
-        if let Some(f) = &mut self.on_ask {
-            f(&ask);
-        }
         self.asks.push((id, ask));
     }
 
@@ -115,27 +91,10 @@ impl PaneProvider for FakeProvider {
     }
 
     fn unlaid_size(&self) -> Option<[u32; 2]> {
-        self.unlaid
+        None
     }
 
     fn context_vars(&self) -> Vec<&str> {
         self.context.to_vec()
-    }
-
-    fn find_vars(&self) -> Vec<&str> {
-        self.find_vars.to_vec()
-    }
-
-    fn is_pair(&self) -> bool {
-        self.pair
-    }
-
-    fn wants_title(&self) -> bool {
-        self.wants_title
-    }
-
-    fn attach_timeout(&self) -> Duration {
-        self.attach_timeout
-            .unwrap_or_else(super::default_attach_timeout)
     }
 }

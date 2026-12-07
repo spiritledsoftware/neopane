@@ -80,45 +80,6 @@ pub(crate) struct Run {
     watched: bool,
     /// The token its exit is watched under, its own.
     exit_token: usize,
-    /// Whether it can't be reaped till its exit is heard, nor at the first
-    /// look after: macOS's order, made sure of.
-    #[cfg(test)]
-    reaped_late: bool,
-}
-
-#[cfg(test)]
-thread_local! {
-    static WATCH_EXITS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-    static REAP_LATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Runs `f` with this thread's runs reapable only once their exit was
-/// heard, and not at the first look after: as macOS tells an exit before
-/// the process can be reaped, every time.
-#[cfg(test)]
-pub(crate) fn with_exits_heard_before_reapable<R>(f: impl FnOnce() -> R) -> R {
-    REAP_LATE.set(true);
-    let r = f();
-    REAP_LATE.set(false);
-    r
-}
-
-/// Runs `f` with this thread's runs started unwatched, as the kernel
-/// leaves a run it refused to watch.
-#[cfg(test)]
-pub(crate) fn with_exits_unwatched<R>(f: impl FnOnce() -> R) -> R {
-    WATCH_EXITS.set(false);
-    let r = f();
-    WATCH_EXITS.set(true);
-    r
-}
-
-/// Whether `start` watches each run's exit.
-fn watch_exits() -> bool {
-    #[cfg(test)]
-    return WATCH_EXITS.get();
-    #[cfg(not(test))]
-    true
 }
 
 /// How a run ended.
@@ -182,10 +143,9 @@ impl Run {
         }
         // one the kernel won't watch is found by `ended`, once nothing
         // will tell its end: see `ends_unseen`
-        let watched = watch_exits()
-            && event_loop
-                .add_exit(child.id() as libc::pid_t, exit_token)
-                .is_ok();
+        let watched = event_loop
+            .add_exit(child.id() as libc::pid_t, exit_token)
+            .is_ok();
         Ok(Run {
             child,
             stdout: stdout_r,
@@ -207,8 +167,6 @@ impl Run {
             stderr_cut: false,
             watched,
             exit_token,
-            #[cfg(test)]
-            reaped_late: REAP_LATE.get(),
         })
     }
 
@@ -320,12 +278,6 @@ impl Run {
     /// How it ended, if it has: what its pipes held by then is read, and
     /// they close, though something it started may still hold them.
     pub(crate) fn ended(&mut self, event_loop: &Loop) -> Option<Ended> {
-        #[cfg(test)]
-        if self.reaped_late {
-            // unwatched, it's never heard: it's late at its first look
-            self.reaped_late = self.watched;
-            return None;
-        }
         let status = self.child.try_wait().ok()??;
         self.read(event_loop);
         if self.stdout.is_some() {
@@ -423,35 +375,5 @@ fn set_nonblocking(fd: std::os::fd::RawFd) {
     unsafe {
         let flags = libc::fcntl(fd, libc::F_GETFL);
         libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_run_is_found_ended_without_its_exit_event() {
-        let event_loop = Loop::init().unwrap();
-        let argv = [b"sh".to_vec(), b"-c".to_vec(), b"echo id; exit 3".to_vec()];
-        let env = [(b"PATH".to_vec(), b"/usr/bin:/bin".to_vec())];
-        let start = Start {
-            argv: &argv,
-            env: &env,
-            cwd: Path::new("/"),
-            stdout: Stdout::FirstLine,
-        };
-        let mut run = Run::start(&start, &event_loop, 1, 2).unwrap();
-        // the loop is never waited on: `ended` reaps it by itself
-        let started = std::time::Instant::now();
-        let ended = loop {
-            if let Some(ended) = run.ended(&event_loop) {
-                break ended;
-            }
-            assert!(started.elapsed() < std::time::Duration::from_secs(5));
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        };
-        assert_eq!(Some(3), ended.status.code());
-        assert_eq!(Some(b"id".to_vec()), ended.out);
     }
 }

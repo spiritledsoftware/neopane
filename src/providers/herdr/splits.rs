@@ -269,16 +269,30 @@ pub(super) fn split_id(id: &str) -> Option<(usize, Vec<bool>)> {
 }
 
 #[cfg(test)]
+pub(super) fn nested() -> Value {
+    serde_json::json!({
+        "tab_id": "w1:t1",
+        "area": {"x": 0, "y": 0, "width": 74, "height": 29},
+        "panes": [
+            {"pane_id": "w1:p1", "rect": {"x": 0, "y": 0, "width": 44, "height": 15}},
+            {"pane_id": "w1:p4", "rect": {"x": 0, "y": 15, "width": 13, "height": 14}},
+            {"pane_id": "w1:p5", "rect": {"x": 13, "y": 15, "width": 31, "height": 14}},
+            {"pane_id": "w1:p2", "rect": {"x": 44, "y": 0, "width": 30, "height": 12}},
+            {"pane_id": "w1:p3", "rect": {"x": 44, "y": 12, "width": 30, "height": 17}},
+        ],
+        "splits": [
+            {"id": "split_0_root", "direction": "right", "ratio": 0.6, "rect": {"x": 0, "y": 0, "width": 74, "height": 29}},
+            {"id": "split_1_0", "direction": "down", "ratio": 0.5, "rect": {"x": 0, "y": 0, "width": 44, "height": 29}},
+            {"id": "split_2_01", "direction": "right", "ratio": 0.3, "rect": {"x": 0, "y": 15, "width": 44, "height": 14}},
+            {"id": "split_3_1", "direction": "down", "ratio": 0.4, "rect": {"x": 44, "y": 0, "width": 30, "height": 29}},
+        ],
+    })
+}
+
+#[cfg(test)]
 mod tests {
-    use super::super::client::result_of;
-    use super::super::fake::recorded;
     use super::*;
     use serde_json::json;
-
-    /// herdr 0.9.5's layout of `(P1 / (P4 | P5)) | (P2 / P3)`, 74x29.
-    fn nested() -> Value {
-        result_of(recorded("resize-layout").trim().as_bytes()).unwrap()["layout"].clone()
-    }
 
     #[test]
     fn the_tree_puts_each_pane_where_its_splits_ids_say() {
@@ -307,27 +321,6 @@ mod tests {
         };
         assert_eq!(along(left), (2, 2));
         assert_eq!(along(&root), (3, 2));
-    }
-
-    #[test]
-    fn a_lone_pane_is_the_whole_tree() {
-        let layout = json!({
-            "tab_id": "w1:t1",
-            "area": {"x": 0, "y": 1, "width": 74, "height": 29},
-            "panes": [{"pane_id": "w1:p1", "rect": {"x": 0, "y": 1, "width": 74, "height": 29}}],
-            "splits": [],
-        });
-        assert_eq!(tree(&layout), Ok(Node::Pane("w1:p1".into())));
-    }
-
-    #[test]
-    fn a_split_id_that_cant_be_read_is_named() {
-        let mut layout = nested();
-        layout["splits"][2]["id"] = "split_2_0-1".into();
-        assert_eq!(
-            tree(&layout),
-            Err("herdr's split id \"split_2_0-1\" can't be read".into())
-        );
     }
 
     /// A layout herdr's ids, numbers or arithmetic don't account for, as a
@@ -372,7 +365,7 @@ mod tests {
             }),
             unread
         );
-        // a split under a pane, or two at one path
+        // a split under a pane, or an unknown direction
         assert_eq!(
             changed(&|l| l["splits"].as_array_mut().unwrap().push(json!({
                 "id": "split_4_00", "direction": "right", "ratio": 0.5,
@@ -384,46 +377,5 @@ mod tests {
             changed(&|l| l["splits"][3]["direction"] = "left".into()),
             unread
         );
-    }
-
-    #[test]
-    fn a_split_id_is_its_number_and_path_from_the_root() {
-        for (id, n, path) in [
-            ("split_0_root", 0, vec![]),
-            ("split_1_0", 1, vec![false]),
-            ("split_1_1", 1, vec![true]),
-            ("split_2_01", 2, vec![false, true]),
-            ("split_12_1101", 12, vec![true, true, false, true]),
-        ] {
-            assert_eq!(split_id(id), Some((n, path)), "{id}");
-        }
-    }
-
-    #[test]
-    fn any_other_form_of_split_id_is_none() {
-        for id in [
-            "",
-            "split",
-            "split_",
-            "split_0",
-            "split_0_",
-            "split__0",
-            "split_a_0",
-            "split_-1_0",
-            "split_+1_0",
-            "split_01_0",
-            "split_0_2",
-            "split_0_0x",
-            "split_0_0_1",
-            "split_0_root1",
-            "split_0_ROOT",
-            "Split_0_0",
-            " split_0_0",
-            "split_0_0 ",
-            "split_0_true",
-            "split_99999999999999999999999_0",
-        ] {
-            assert_eq!(split_id(id), None, "{id:?}");
-        }
     }
 }

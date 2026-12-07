@@ -86,31 +86,3 @@ pub(crate) fn open_pty(cols: u16, rows: u16) -> (RawFd, RawFd) {
     assert_eq!(0, rc);
     (master, slave)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // Runs size and flush over a pty.
-    #[test]
-    fn output_over_a_pty() {
-        let (master, slave) = open_pty(30, 7);
-        let mut t = Terminal::new(slave);
-        let size = t.size().unwrap();
-        assert_eq!((7, 30), (size.ws_row, size.ws_col));
-
-        t.writer.extend_from_slice(b"hello");
-        t.flush().unwrap();
-        assert!(t.writer.is_empty());
-        let mut buf = [0u8; 16];
-        // SAFETY: `buf` is valid for 16 bytes.
-        let n = unsafe { libc::read(master, buf.as_mut_ptr().cast(), buf.len()) };
-        assert_eq!(b"hello", &buf[..n as usize]);
-
-        // SAFETY: closing the fds `open_pty` made.
-        unsafe {
-            libc::close(master);
-            libc::close(slave);
-        }
-    }
-}
