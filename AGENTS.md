@@ -17,6 +17,10 @@ A new note is a change on both sides: `note` in `windows.lua`, and the parser in
 
 Every user-visible name comes from `NAME` in `src/name.rs` (ADR 0005): Neovim variables, highlight groups, notes, Rex labels, log prefixes, file names. `windows.lua` gets it as an argument of its chunk. A test in `src/name.rs` fails on any string literal in `src/`, or line of code in `windows.lua`, that spells the name out.
 
+## Tests
+
+Keep the suite small — **when in doubt, leave a test out**. Write a test only when it proves something you cannot verify by reading the code: an end-to-end behaviour against a real component (Neovim, Ghostty golden frames, a real multiplexer, PTY/socket lifecycle), a non-obvious algorithmic or state-machine invariant where subtle bugs hide (split geometry, focus ordering, input/layout parsing), or a repo-wide architectural guard (`tests/boundary.rs`, `src/name.rs`). Prove each behaviour once at the highest real layer, and skip mirror tests, error-wording assertions, mock-call choreography, and per-branch permutations.
+
 ## Verify
 
 - Several agents share the machine, so run only the tests that cover your change, one target per run: `cargo test --test <file>` (the files in `tests/`), `cargo test --lib <name filter>` for a unit test in `src/`, or a test-name filter. Don't run `just test` or a whole `cargo test`; CI runs fmt, clippy and the full suite, on macOS and Linux, on every push to `main` and every PR. Tests that need Neovim skip when `nvim` isn't installed, so a pass without `nvim` proves less; with `CI` set they panic instead. The Herdr app's tests (`tests/herdr_app.rs`) skip the same way without `hc` (CI installs it with `scripts/install-hc.sh`); those against a real Herdr app window run only with `just test-herdr-app`.
