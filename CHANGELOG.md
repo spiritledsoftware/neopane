@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.6](https://github.com/spiritledsoftware/neopane/compare/v0.2.5...v0.2.6) (2026-12-08)
+
+
+### Documentation
+
+* **agents:** add test minimalism rule to AGENTS.md ([#301](https://github.com/spiritledsoftware/neopane/issues/301)) ([6fe4565](https://github.com/spiritledsoftware/neopane/commit/6fe456574f1d548c3c19c4cf576874e4a35cf189))
+
 ## [0.2.5](https://github.com/spiritledsoftware/neopane/compare/v0.2.4...v0.2.5) (2026-12-07)
 
 
