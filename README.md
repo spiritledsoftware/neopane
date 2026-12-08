@@ -62,17 +62,20 @@ and continues under that name.
 ## What it does
 
 `neopane` runs one Neovim in the background, a daemon, and shows it in every
-terminal attached to it. Buffers, registers, undo and language servers are
-shared by every terminal showing it.
+terminal attached to it. Instead of trapping all of your Neovim splits inside
+one multiplexer pane (or running separate `nvim` processes with separate
+registers and duplicate `rust-analyzer` instances), `neopane` lets your
+multiplexer lay out code, shells, and coding agents together while one Neovim
+daemon handles every buffer, register, undo tree, and language server.
 
-With a pane provider, each of Neovim's windows gets a terminal of its own.
-In Rex, `:split` and `:vsplit` open real Rex blocks where Neovim would put the
-window, and closing a Rex block closes its window. Focusable floats, such as
-pickers, open in Rex floating panes with any floats attached to them: a float
-group pane. A tab page opened later, as `:tabnew` opens one, gets a tab page
-area of its own, a Rex floating pane over the Rex window. The completion
-menu, unfocusable floats like notifications, and statuslines are drawn
-inside the pane they belong to.
+With a pane provider (tmux, zellij, Rex, herdr, the Herdr app, or your own
+Lua config), each of Neovim's windows gets a real terminal pane of its own.
+`:split` and `:vsplit` open a pane where Neovim would put the window, and
+closing that pane closes its window. Focusable float groups, such as pickers,
+open in floating panes where the multiplexer has them (tmux 3.7+, zellij,
+Rex), and tab pages get a window, tab, or floating area of their own. The
+completion menu, unfocusable floats like notifications, and statuslines stay
+drawn inside the pane they belong to.
 
 Without a pane provider, or where it can't give a window a terminal, the
 window is drawn in the pane it was opened from, laid out as Neovim lays out
@@ -104,11 +107,23 @@ incrementally. Contributions are welcome: see
 
 You need:
 
-- macOS, or Linux: it builds and passes its tests there, but hasn't been
-  tried live yet (#43);
-- Neovim 0.12 or later, as `nvim` on `PATH`;
-- [Rex](https://www.superlogical.com/rex), only for windows in Rex blocks of
-  their own.
+- macOS, or Linux (it builds and passes its tests there, though it hasn't
+  been tried live yet, #43)
+- Neovim 0.12 or later, as `nvim` on `PATH`
+- Optionally, one of the built-in multiplexers below, or your own Lua
+  provider in `~/.config/neopane/init.lua`
+
+### Supported multiplexers (zero config)
+
+| Provider | Minimum version | Splits | Floating pickers | Tab pages | Two-way focus |
+| --- | --- | --- | --- | --- | --- |
+| [tmux](#tmux) | 3.2 (3.7+ floats, 3.8+ instant focus) | Yes | 3.7+ | tmux windows | 3.8+ (next key on 3.2 to 3.7) |
+| [zellij](#zellij) | 0.46.0 | Yes | Pinned floats | zellij tabs | `<C-w>` to zellij |
+| [Rex](#rex) | Current | Yes | Floating panes | Floating panes | Yes |
+| [herdr](#herdr) | 0.9.5 | Yes | Drawn in pane | herdr tabs | Yes |
+| [Herdr app](#herdr-app) | Current (`hc` + `herdr-app`) | Yes | Drawn in pane | Herdr app tabs | `<C-w>` to app |
+| [Your own](#your-own) | `~/.config/neopane/init.lua` | Custom | Custom | Custom | Custom |
+| [None](#none-needed) | Any terminal | In-pane | In-pane | In-pane | N/A |
 
 On macOS or Linux, the latest release, as `~/.local/bin/neopane`, with
 `npane` linked to it as a shorthand:
@@ -563,9 +578,10 @@ command.
   none by design (with no config, also a `find` refusing the default's
   guess), 1 for an error or a `find` refusing the config's choice, 2 for a
   usage error.
-- `neopane provider show [NAME]` prints a built-in pane provider as Lua, to
-  copy and change ([docs/config.md](docs/config.md#built-in-pane-providers)).
-  Today the only built-in is `rex`, which has no Lua table.
+- `neopane provider show [NAME]` prints a built-in pane provider (`tmux`,
+  `zellij`, `herdr`, or `herdr-app`) as Lua, to copy and change
+  ([docs/config.md](docs/config.md#built-in-pane-providers)). `rex` is built
+  into the daemon directly and has no Lua table.
 - `neopane provider types [--config FILE]` writes Lua types for editing your
   config with lua-language-server
   ([docs/config.md](docs/config.md#editor-setup)).
