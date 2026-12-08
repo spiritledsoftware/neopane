@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.7](https://github.com/spiritledsoftware/neopane/compare/v0.2.6...v0.2.7) (2026-12-08)
+
+
+### Documentation
+
+* add product marketing context for neopane ([f91b798](https://github.com/spiritledsoftware/neopane/commit/f91b798ff3fb6177121e8d5f54bbbd8f12f4dd67))
+* document supported multiplexers and pane providers ([6cee0d2](https://github.com/spiritledsoftware/neopane/commit/6cee0d2d8d48a94f676aa5cecf1deb118f6fac83))
+* link linux tester reports to Discussion [#304](https://github.com/spiritledsoftware/neopane/issues/304) ([f53d9d0](https://github.com/spiritledsoftware/neopane/commit/f53d9d04aad8456af4eae2ffd51a536c4c5d6d1b))
+
 ## [0.2.6](https://github.com/spiritledsoftware/neopane/compare/v0.2.5...v0.2.6) (2026-12-08)
 
 
