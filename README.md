@@ -108,7 +108,8 @@ incrementally. Contributions are welcome: see
 You need:
 
 - macOS, or Linux (it builds and passes its tests there, though it hasn't
-  been tried live yet, #43)
+  been tried live yet: reports welcome in
+  [Discussion #304](https://github.com/spiritledsoftware/neopane/discussions/304))
 - Neovim 0.12 or later, as `nvim` on `PATH`
 - Optionally, one of the built-in multiplexers below, or your own Lua
   provider in `~/.config/neopane/init.lua`

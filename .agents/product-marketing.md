@@ -1,6 +1,6 @@
 # Product Marketing Context
 
-**Document version:** v1
+**Document version:** v2
 **Last updated:** 2026-12-08
 
 ## Product Overview
@@ -67,7 +67,7 @@
 | "Does it break my Neovim config and plugins?" | Most plugins work as usual, and `vim.g.neopane = 1` is set before your config loads so you can guard the few plugins that don't fit (like `smear-cursor.nvim`). Current limitations (`laststatus=3`, `tabpagebuflist()`, `<C-w>H/J/K/L`) are documented upfront in the README. |
 | "Isn't this still very early / mostly AI-written?" | Yes, it's `v0.2.6` and explicitly marked early and rough. The architecture is documented across 21 ADRs, tested against real Neovim and real multiplexers in CI, and verified against Ghostty's VT emulator. Early adopters who file bugs help shape it directly. |
 | "What happens if the daemon crashes? Does it trash my terminal or lose unsaved work?" | Each pane's thin attach helper owns raw mode and restores your terminal cleanly on crash. If you close the last pane with unsaved buffers, the daemon stays alive, records the unsaved paths, and prompts to reattach next time you open the file. |
-| "Does it work on Linux?" | It compiles and passes the automated test suite on Linux CI, though it hasn't been heavily daily-driven on Linux yet (tracked in issue #43). Linux testers and bug reports are actively wanted. |
+| "Does it work on Linux?" | It compiles and passes the automated test suite on Linux CI, though it hasn't been heavily daily-driven on Linux yet (tracked in Discussion #304). Linux testers and bug reports are actively wanted. |
 
 **Anti-persona:**
 - Developers who use VS Code, Cursor, or GUI-only Neovim (`neovide`) and don't live in a terminal multiplexer.
@@ -118,7 +118,7 @@ Built from `ian-voice` (`public-and-technical.md`) and the existing README tone.
 **Never use (and why):**
 - Em-dashes (`—`), en-dashes (`–`), spaced hyphens (` - `), semicolons (`;`) in Ian's prose — breaks Ian's voice rules.
 - Contrast reveals ("It's not X, it's Y"), negation triads ("No X, no Y, no Z"), hype words ("seamless", "game-changing", "blazingly fast") — reads as AI slop and immediately triggers skepticism on HN and r/neovim.
-- Claiming Linux is "battle-tested" — factually unsupported until #43 is validated live.
+- Claiming Linux is "battle-tested" — factually unsupported until live Linux reports come in (Discussion #304).
 
 ## Proof Points
 **Metrics:**
@@ -149,4 +149,5 @@ Built from `ian-voice` (`public-and-technical.md`) and the existing README tone.
 
 ## Changelog
 *Newest first. One line per revision: what changed and why.*
+- v2 (2026-12-08) — Replaced closed issue #43 with Discussion #304 for live Linux testing and custom pane providers.
 - v1 (2026-12-08) — Initial context auto-drafted from the neopane codebase and GitHub repo.
