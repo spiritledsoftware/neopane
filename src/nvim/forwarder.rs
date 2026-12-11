@@ -192,8 +192,13 @@ impl Forwarder {
                 .or_else(|| self.windows.iter().copied().find(under))
         };
         if m.action == MouseAction::Press
-            && m.button != MouseButton::WheelUp
-            && m.button != MouseButton::WheelDown
+            && !matches!(
+                m.button,
+                MouseButton::WheelUp
+                    | MouseButton::WheelDown
+                    | MouseButton::WheelLeft
+                    | MouseButton::WheelRight
+            )
         {
             self.grab = hit;
         }
@@ -675,6 +680,16 @@ mod tests {
         assert_eq!(Some((2, 0, 7)), drag.map(|r| (r.grid, r.row, r.col)));
         f.route(mouse(MouseButton::Left, MouseAction::Release, 1, 7));
         assert_eq!(None, f.grab);
+        // horizontal wheel scrolls route to the hit target without grabbing
+        for button in [MouseButton::WheelLeft, MouseButton::WheelRight] {
+            let wheel = f.route(mouse(button, MouseAction::Press, 1, 2));
+            assert_eq!(Some((2, 0, 2)), wheel.map(|r| (r.grid, r.row, r.col)));
+            assert_eq!(None, f.grab);
+            let drag = f.route(mouse(MouseButton::Left, MouseAction::Drag, 1, 7));
+            assert_eq!(Some((3, 0, 1)), drag.map(|r| (r.grid, r.row, r.col)));
+            let rel = f.route(mouse(MouseButton::Left, MouseAction::Release, 0, 5));
+            assert_eq!(Some((1, 0, 5)), rel.map(|r| (r.grid, r.row, r.col)));
+        }
         // one window again: its grid takes them all
         f.set_windows([]);
         assert_eq!(Some((2, 1, 5)), press(&mut f, 2, 5));
