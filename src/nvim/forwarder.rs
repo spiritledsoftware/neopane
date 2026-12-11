@@ -250,7 +250,8 @@ impl Forwarder {
                 _ => {}
             }
         }
-        self.note_escape();
+        let _ = self.parser.flush_pending();
+        self.escape_since = None;
         nvim.flush()?;
         Ok(())
     }
@@ -561,8 +562,45 @@ pub(crate) fn interrupt(nvim: &mut Nvim) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
+    use std::os::unix::net::UnixStream;
+
     use super::*;
+    use crate::nvim::framer::Framer;
+    use crate::nvim::nvim::for_test_on;
+    use crate::nvim::rpc;
     use crate::term::input::{Mods, Mouse};
+
+    fn drain_requests(peer: &mut UnixStream) -> Vec<(String, Vec<u8>)> {
+        let mut framer = Framer::default();
+        let mut buf = [0u8; 4096];
+        loop {
+            match peer.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => framer.feed(&buf[..n]),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) => panic!("read peer: {e}"),
+            }
+        }
+        let mut out = Vec::new();
+        while let Some(frame) = framer.next().unwrap() {
+            let rpc::Message::Request {
+                method, mut params, ..
+            } = rpc::parse(frame).unwrap()
+            else {
+                panic!("expected rpc request");
+            };
+            let method = String::from_utf8(method.to_vec()).unwrap();
+            let n = rpc::expect_array(&mut params).unwrap();
+            let first = if n > 0 {
+                rpc::expect_str(&mut params).unwrap().to_vec()
+            } else {
+                Vec::new()
+            };
+            out.push((method, first));
+        }
+        out
+    }
 
     fn mouse(button: MouseButton, action: MouseAction, row: u16, col: u16) -> Mouse {
         Mouse {
@@ -672,5 +710,52 @@ mod tests {
         // and one that completes it clears it
         a.feed(&mut nvim, b"[A").unwrap();
         assert_eq!(None, a.escape_deadline());
+    }
+
+    #[test]
+    fn discard_drops_pending_esc_and_keeps_focus_and_paste_state() {
+        let (client, mut peer) = UnixStream::pair().unwrap();
+        peer.set_nonblocking(true).unwrap();
+        let mut nvim = for_test_on(client);
+        let mut f = Forwarder::default();
+
+        // Discarding a bare ESC followed immediately by `j` (with no flush in
+        // between) must send `j`, not `<M-j>`.
+        f.discard(&mut nvim, b"\x1b").unwrap();
+        assert!(!f.escape_pending());
+        assert_eq!(None, f.escape_deadline());
+        f.feed(&mut nvim, b"j").unwrap();
+        assert_eq!(
+            vec![("nvim_input".to_string(), b"j".to_vec())],
+            drain_requests(&mut peer)
+        );
+
+        // Discarding a bare ESC followed by `flush_pending` sends nothing.
+        f.discard(&mut nvim, b"\x1b").unwrap();
+        assert!(!f.escape_pending());
+        assert_eq!(None, f.escape_deadline());
+        f.flush_pending(&mut nvim).unwrap();
+        assert!(drain_requests(&mut peer).is_empty());
+
+        // Focus reports are still tracked even when followed by a bare ESC.
+        f.discard(&mut nvim, b"\x1b[I\x1b").unwrap();
+        assert_eq!(Some(true), f.focused);
+        assert!(!f.escape_pending());
+        assert_eq!(None, f.escape_deadline());
+        f.discard(&mut nvim, b"\x1b[O").unwrap();
+        assert_eq!(Some(false), f.focused);
+        assert!(drain_requests(&mut peer).is_empty());
+
+        // An in-progress bracketed paste is still closed when its end marker is discarded.
+        f.feed(&mut nvim, b"\x1b[200~hello").unwrap();
+        assert_eq!(
+            vec![("nvim_paste".to_string(), b"hello".to_vec())],
+            drain_requests(&mut peer)
+        );
+        f.discard(&mut nvim, b"world\x1b[201~").unwrap();
+        assert_eq!(
+            vec![("nvim_paste".to_string(), Vec::new())],
+            drain_requests(&mut peer)
+        );
     }
 }
