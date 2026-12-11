@@ -182,7 +182,9 @@ impl Asks {
     ) {
         let Some(i) = self.sent.iter().position(|s| s.id == id) else {
             // its act timed out and fell back: nothing will use the terminal
-            if let Outcome::Done(Answer::Terminal(t)) = outcome {
+            if let Outcome::Done(Answer::Terminal(t)) = outcome
+                && self.can(p, Capability::Close)
+            {
                 log_info!("{NAME} daemon: {}: closing {t}, opened too late", p.name());
                 self.closed_late = true;
                 self.act(Some(p), Ask::Close { terminal: t }, now);
@@ -478,8 +480,47 @@ mod tests {
 
         fake.opened(id, "t1");
         deliver(&mut asks, &mut fake, now);
+        assert!(asks.take_closed_late());
         assert_eq!(close(TerminalId::from("t1")), fake.asked()[1]);
         // nothing for the daemon to do: its window fell back already
+        assert_eq!(Vec::<Step>::new(), steps(&mut asks));
+    }
+
+    #[test]
+    fn late_open_does_not_mark_closed_late_when_close_is_unsupported() {
+        let now = Instant::now();
+
+        // `Close` absent from provider capabilities
+        let mut asks = Asks::default();
+        let mut fake = FakeProvider::with(&[Capability::OpenTabPage]);
+        asks.act(Some(&mut fake), open(1), now);
+        let id = fake.last_id();
+        asks.time_out(&mut fake, now + Duration::from_secs(5));
+        steps(&mut asks);
+
+        fake.opened(id, "t1");
+        deliver(&mut asks, &mut fake, now);
+        assert!(!asks.take_closed_late());
+        assert_eq!(vec![open(1)], fake.asked());
+        assert_eq!(Vec::<Step>::new(), steps(&mut asks));
+
+        // `Close` previously answered `Outcome::Unsupported`
+        let mut asks = Asks::default();
+        let mut fake = FakeProvider::opening();
+        asks.act(Some(&mut fake), close(TerminalId::from("t0")), now);
+        fake.answer(fake.last_id(), Outcome::Unsupported);
+        deliver(&mut asks, &mut fake, now);
+        steps(&mut asks);
+
+        asks.act(Some(&mut fake), open(1), now);
+        let id = fake.last_id();
+        asks.time_out(&mut fake, now + Duration::from_secs(5));
+        steps(&mut asks);
+
+        fake.opened(id, "t1");
+        deliver(&mut asks, &mut fake, now);
+        assert!(!asks.take_closed_late());
+        assert_eq!(vec![close(TerminalId::from("t0")), open(1)], fake.asked());
         assert_eq!(Vec::<Step>::new(), steps(&mut asks));
     }
 
