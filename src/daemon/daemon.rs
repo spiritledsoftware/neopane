@@ -2358,11 +2358,10 @@ impl Daemon {
                     self.opened_without_id(&ask)?
                 }
                 Step::Done(Ask::ReportLayout, Answer::Layout(l)) => self.on_reported(l)?,
-                Step::Done(Ask::Focus { .. }, _) => self.focus_ended(true),
+                Step::Done(Ask::Focus { terminal }, _) => self.focus_ended(&terminal, true),
                 Step::Done(..) => {}
-                Step::FallBack(Ask::Focus { .. }) | Step::Replaced(Ask::Focus { .. }) => {
-                    self.focus_ended(false)
-                }
+                Step::FallBack(Ask::Focus { terminal })
+                | Step::Replaced(Ask::Focus { terminal }) => self.focus_ended(&terminal, false),
                 Step::Replaced(_) => {}
                 Step::FallBack(ask) => self.fall_back(ask)?,
                 Step::Warn(line) => {
@@ -2374,11 +2373,11 @@ impl Daemon {
         Ok(())
     }
 
-    /// A focus act ended, and worked if `done`. Once none lands, the
+    /// A focus act for `t` ended, and worked if `done`. Once none lands, the
     /// user's move told meanwhile is asked again, and a report ignored as
     /// one landed after a move was heard has focus read again.
-    fn focus_ended(&mut self, done: bool) {
-        self.focus.ended(done, Instant::now());
+    fn focus_ended(&mut self, t: &TerminalId, done: bool) {
+        self.focus.ended(t, done, Instant::now());
         let reask = self.focus.take_reask();
         self.focus_terminal(reask.as_ref());
         if self.focus.take_recheck() {
@@ -4443,6 +4442,38 @@ mod tests {
         provider_focused(&mut fx, "t1");
         assert_eq!(1000, fx.d.nvim.current_win);
         assert_eq!(Some(a), fx.d.current_pane_id());
+    }
+
+    #[test]
+    fn closing_a_queued_focus_target_keeps_the_in_flight_target_focused() {
+        let mut fx = focusing();
+        focus_pane(&mut fx, 1, 1000, Some("t0"));
+        focus_pane(&mut fx, 2, 1001, Some("t1"));
+        focus_pane(&mut fx, 3, 1002, Some("t2"));
+        let c = focus_pane(&mut fx, 4, 1003, Some("t3"));
+        fx.d.nvim.current_win = 1000;
+        provider_focused(&mut fx, "t0");
+
+        // t1 is in flight, t2 is queued behind it
+        let t1 = TerminalId::from("t1");
+        let t2 = TerminalId::from("t2");
+        fx.d.nvim.current_win = 1001;
+        fx.d.focus_terminal(Some(&t1));
+        fx.d.focus_terminal(Some(&t2));
+
+        // t2 closes before t1 finishes: its waiting focus is dropped, then t1 lands
+        fake(&mut fx.d).push(ProviderEvent::Closed(t2.clone()));
+        fx.d.drain_provider().unwrap();
+        focus_done(&mut fx);
+
+        assert!(fx.d.focus.has_focused(&t1));
+        assert!(!fx.d.focus.has_focused(&t2));
+        // t1 reported after landing is our own focus, not a user move
+        assert!(!fx.d.focus.reported(&t1));
+        // a third terminal reported next is a user move
+        provider_focused(&mut fx, "t3");
+        assert_eq!(1003, fx.d.nvim.current_win);
+        assert_eq!(Some(c), fx.d.current_pane_id());
     }
 
     /// `:vsplit` from t1's window: the new window, current, waits on its

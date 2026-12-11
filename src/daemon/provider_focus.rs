@@ -105,8 +105,8 @@ enum Last {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Asked {
     terminal: TerminalId,
-    /// Focus acts asked or waiting.
-    in_flight: u32,
+    /// Focus acts asked or waiting, in the order they were asked.
+    in_flight: Vec<TerminalId>,
     /// Once none is, the echo span lasts until then, if the last worked.
     until: Option<Instant>,
     /// What a report may name without the user having moved: the focus
@@ -137,7 +137,7 @@ impl ProviderFocus {
             Last::Unknown => false,
             Last::Settled(s) => s == t,
             // one that failed or was replaced doesn't land
-            Last::Asked(a) => a.terminal == *t && (a.in_flight > 0 || a.until.is_some()),
+            Last::Asked(a) => a.terminal == *t && (!a.in_flight.is_empty() || a.until.is_some()),
         }
     }
 
@@ -145,36 +145,43 @@ impl ProviderFocus {
     /// focus parked or to ask again: it's newer.
     pub(crate) fn asked(&mut self, t: TerminalId) {
         self.reask = None;
-        let (in_flight, mut known, mut flight) = match std::mem::take(&mut self.last) {
-            Last::Asked(a) if a.in_flight > 0 => (a.in_flight, a.known, a.flight),
-            Last::Asked(a) => (0, a.known, Flight::default()),
-            Last::Settled(s) => (0, Some(vec![s]), Flight::default()),
-            Last::Unknown => (0, None, Flight::default()),
+        let (mut in_flight, mut known, mut flight) = match std::mem::take(&mut self.last) {
+            Last::Asked(a) if !a.in_flight.is_empty() => (a.in_flight, a.known, a.flight),
+            Last::Asked(a) => (Vec::new(), a.known, Flight::default()),
+            Last::Settled(s) => (Vec::new(), Some(vec![s]), Flight::default()),
+            Last::Unknown => (Vec::new(), None, Flight::default()),
         };
-        if in_flight == 0 {
+        if in_flight.is_empty() {
             flight.closed = self.closed.take().is_some();
         }
         if let Some(k) = known.as_mut().filter(|k| !k.contains(&t)) {
             k.push(t.clone());
         }
         flight.asked.push(t.clone());
+        in_flight.push(t.clone());
         self.last = Last::Asked(Asked {
             terminal: t,
-            in_flight: in_flight + 1,
+            in_flight,
             until: None,
             known,
             flight,
         });
     }
 
-    /// A focus act ended: it worked if `done`, else it failed, fell back or
-    /// was replaced by a newer one.
-    pub(crate) fn ended(&mut self, done: bool, now: Instant) {
+    /// A focus act for `t` ended: it worked if `done`, else it failed, fell
+    /// back or was replaced by a newer one.
+    pub(crate) fn ended(&mut self, t: &TerminalId, done: bool, now: Instant) {
         let Last::Asked(a) = &mut self.last else {
             return;
         };
-        a.in_flight = a.in_flight.saturating_sub(1);
-        if a.in_flight == 0 && done {
+        let Some(i) = a.in_flight.iter().position(|x| x == t) else {
+            return;
+        };
+        a.in_flight.remove(i);
+        if let Some(last) = a.in_flight.last() {
+            a.terminal = last.clone();
+        } else if done {
+            a.terminal = t.clone();
             a.until = Some(now + Duration::from_millis(ECHO_MS));
         }
     }
@@ -192,7 +199,7 @@ impl ProviderFocus {
         let user = match &mut self.last {
             Last::Unknown => false,
             Last::Settled(s) => s != t,
-            Last::Asked(a) if a.in_flight > 0 => {
+            Last::Asked(a) if !a.in_flight.is_empty() => {
                 let unknown = a.known.as_ref().is_some_and(|k| !k.contains(t));
                 if !(unknown && self.hears && !a.flight.closed) {
                     a.flight.ignored = true;
@@ -234,14 +241,14 @@ impl ProviderFocus {
 
     /// Whether a focus act is asked or waiting.
     pub(crate) fn landing(&self) -> bool {
-        matches!(&self.last, Last::Asked(a) if a.in_flight > 0)
+        matches!(&self.last, Last::Asked(a) if !a.in_flight.is_empty())
     }
 
     /// Whether a focus act is asked or waiting, or one worked less than
     /// 250 ms ago: the echo span.
     pub(crate) fn unanswered(&self, now: Instant) -> bool {
         match &self.last {
-            Last::Asked(a) => a.in_flight > 0 || a.until.is_some_and(|u| now < u),
+            Last::Asked(a) => !a.in_flight.is_empty() || a.until.is_some_and(|u| now < u),
             _ => false,
         }
     }
@@ -267,7 +274,7 @@ impl ProviderFocus {
         self.hears = true;
         self.forget_closed(now);
         if let Last::Asked(a) = &mut self.last
-            && a.in_flight > 0
+            && !a.in_flight.is_empty()
         {
             a.flight.heard.push(t.clone());
         }
@@ -282,7 +289,7 @@ impl ProviderFocus {
             return false;
         }
         if let Last::Asked(a) = &self.last
-            && a.in_flight > 0
+            && !a.in_flight.is_empty()
         {
             return !a.flight.closed;
         }
@@ -366,7 +373,7 @@ impl ProviderFocus {
     /// A pane closed at `now`: the pane provider may move focus itself.
     pub(crate) fn pane_closed(&mut self, now: Instant) {
         if let Last::Asked(a) = &mut self.last
-            && a.in_flight > 0
+            && !a.in_flight.is_empty()
         {
             a.flight.closed = true;
         }
@@ -399,7 +406,7 @@ impl ProviderFocus {
         let Last::Asked(a) = &mut self.last else {
             return false;
         };
-        if a.in_flight > 0 {
+        if !a.in_flight.is_empty() {
             return false;
         }
         let f = std::mem::take(&mut a.flight);
@@ -425,13 +432,43 @@ mod tests {
         f.reported(&t("o"));
         f.asked(t("a"));
         f.asked(t("b"));
-        f.ended(true, now);
+        f.ended(&t("a"), true, now);
         // the first one's landing, while the second is out
         assert!(!f.reported(&t("a")));
         assert!(f.has_focused(&t("b")));
-        f.ended(true, now);
+        f.ended(&t("b"), true, now);
         assert!(!f.reported(&t("b")));
         assert!(f.settled_on(&t("b")));
+    }
+
+    #[test]
+    fn dropping_a_waiting_focus_restores_the_in_flight_target_and_replacement_tracks_the_newest() {
+        let (mut f, now) = (ProviderFocus::default(), Instant::now());
+        f.reported(&t("o"));
+        f.asked(t("a"));
+        f.asked(t("b"));
+        // waiting focus for b is dropped while a is still in flight
+        f.ended(&t("b"), false, now);
+        f.ended(&t("a"), true, now);
+        assert!(f.has_focused(&t("a")));
+        assert!(!f.has_focused(&t("b")));
+        let mut alt = f.clone();
+        assert!(!f.reported(&t("a")));
+        assert!(alt.reported(&t("c")));
+
+        // normal replacement: a in flight, b queued, c replaces b
+        let mut r = ProviderFocus::default();
+        r.reported(&t("o"));
+        r.asked(t("a"));
+        r.asked(t("b"));
+        r.asked(t("c"));
+        r.ended(&t("b"), false, now);
+        r.ended(&t("a"), true, now);
+        assert!(r.has_focused(&t("c")));
+        r.ended(&t("c"), true, now);
+        assert!(r.has_focused(&t("c")));
+        assert!(!r.reported(&t("c")));
+        assert!(r.settled_on(&t("c")));
     }
 
     #[test]
@@ -460,7 +497,7 @@ mod tests {
         f.pane_closed(now);
         assert!(!f.heard(&t("c"), now));
         assert!(!f.reported(&t("c")));
-        f.ended(true, now);
+        f.ended(&t("b"), true, now);
         f.reported(&t("b"));
         // closed just before ours was asked
         f.pane_closed(now);
@@ -468,7 +505,7 @@ mod tests {
         f.asked(t("d"));
         assert!(!f.heard(&t("e"), now + JUST_CLOSED - ms(1)));
         assert!(!f.reported(&t("e")));
-        f.ended(true, now);
+        f.ended(&t("d"), true, now);
         f.reported(&t("d"));
         // closed 1 s before: as without a close
         f.pane_closed(now);
