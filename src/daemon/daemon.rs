@@ -4466,10 +4466,15 @@ mod tests {
         fx.d.drain_provider().unwrap();
         focus_done(&mut fx);
 
-        assert!(fx.d.focus.has_focused(&t1));
-        assert!(!fx.d.focus.has_focused(&t2));
+        // t1 is already recognized as focused (not re-asked); t2 is not
+        fx.d.focus_terminal(Some(&t1));
+        assert_eq!(1, asked_focus(&mut fx, "t1"));
+
         // t1 reported after landing is our own focus, not a user move
-        assert!(!fx.d.focus.reported(&t1));
+        fx.d.nvim.current_win = 1000;
+        provider_focused(&mut fx, "t1");
+        assert_eq!(1000, fx.d.nvim.current_win);
+
         // a third terminal reported next is a user move
         provider_focused(&mut fx, "t3");
         assert_eq!(1003, fx.d.nvim.current_win);

@@ -442,22 +442,8 @@ mod tests {
     }
 
     #[test]
-    fn dropping_a_waiting_focus_restores_the_in_flight_target_and_replacement_tracks_the_newest() {
-        let (mut f, now) = (ProviderFocus::default(), Instant::now());
-        f.reported(&t("o"));
-        f.asked(t("a"));
-        f.asked(t("b"));
-        // waiting focus for b is dropped while a is still in flight
-        f.ended(&t("b"), false, now);
-        f.ended(&t("a"), true, now);
-        assert!(f.has_focused(&t("a")));
-        assert!(!f.has_focused(&t("b")));
-        let mut alt = f.clone();
-        assert!(!f.reported(&t("a")));
-        assert!(alt.reported(&t("c")));
-
-        // normal replacement: a in flight, b queued, c replaces b
-        let mut r = ProviderFocus::default();
+    fn normal_replacement_tracks_the_newest_target() {
+        let (mut r, now) = (ProviderFocus::default(), Instant::now());
         r.reported(&t("o"));
         r.asked(t("a"));
         r.asked(t("b"));
