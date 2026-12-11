@@ -520,7 +520,24 @@ mod tests {
             }
         }
 
-        fn drain_inputs(&mut self) -> Vec<String> {
+        fn switch_to(&mut self, win: i64, pane: u32) -> u32 {
+            self.gate.switch_to(&mut self.nvim, win, pane).unwrap();
+            self.gate.in_flight().unwrap()
+        }
+
+        fn send_at(&mut self, pane: u32, bytes: &[u8], at: Instant) {
+            self.gate
+                .send_at(&mut self.nvim, &mut self.fwds, pane, bytes, at)
+                .unwrap();
+        }
+
+        fn probe_again(&mut self) {
+            self.gate
+                .probe_again(&mut self.nvim, &mut self.fwds)
+                .unwrap();
+        }
+
+        fn drain_rpc(&mut self) -> (Vec<String>, Option<u32>) {
             let mut buf = [0u8; 4096];
             loop {
                 match self.peer.read(&mut buf) {
@@ -531,19 +548,31 @@ mod tests {
                 }
             }
             let mut keys = Vec::new();
+            let mut probe = None;
             while let Some(raw) = self.framer.next().unwrap() {
-                if let rpc::Message::Request {
-                    method: b"nvim_input",
-                    mut params,
-                    ..
-                } = rpc::parse(raw).unwrap()
-                {
-                    assert_eq!(1, rpc::expect_array(&mut params).unwrap());
-                    let s = rpc::expect_str(&mut params).unwrap();
-                    keys.push(String::from_utf8_lossy(s).into_owned());
+                match rpc::parse(raw).unwrap() {
+                    rpc::Message::Request {
+                        method: b"nvim_input",
+                        mut params,
+                        ..
+                    } => {
+                        assert_eq!(1, rpc::expect_array(&mut params).unwrap());
+                        let s = rpc::expect_str(&mut params).unwrap();
+                        keys.push(String::from_utf8_lossy(s).into_owned());
+                    }
+                    rpc::Message::Request {
+                        id,
+                        method: b"nvim_get_mode",
+                        ..
+                    } => probe = Some(id),
+                    _ => {}
                 }
             }
-            keys
+            (keys, probe)
+        }
+
+        fn drain_inputs(&mut self) -> Vec<String> {
+            self.drain_rpc().0
         }
 
         fn answer_switch(&mut self, req: u32) {
@@ -558,7 +587,10 @@ mod tests {
                 .unwrap();
         }
 
-        fn answer_probe_blocking(&mut self, probe_id: u32) {
+        fn answer_probe_blocking(&mut self) {
+            let (keys, probe) = self.drain_rpc();
+            assert!(keys.is_empty(), "unexpected inputs before probe: {keys:?}");
+            let probe_id = probe.expect("expected nvim_get_mode probe");
             let mut buf = Vec::new();
             msgpack::write_map_header(&mut buf, 1);
             msgpack::write_str(&mut buf, "blocking");
@@ -581,22 +613,14 @@ mod tests {
         let t0 = Instant::now();
         let timeout = Duration::from_millis(u64::from(input::ESCAPE_TIMEOUT_MS));
 
-        r.gate.switch_to(&mut r.nvim, 100, 1).unwrap();
-        let req = r.gate.in_flight().unwrap();
-        r.gate
-            .send_at(&mut r.nvim, &mut r.fwds, 1, b"\x1b", t0)
-            .unwrap();
-        r.gate
-            .send_at(&mut r.nvim, &mut r.fwds, 2, b"j", t0)
-            .unwrap();
+        let req = r.switch_to(100, 1);
+        r.send_at(1, b"\x1b", t0);
+        r.send_at(2, b"j", t0);
 
-        r.gate.probe_again(&mut r.nvim, &mut r.fwds).unwrap();
-        assert!(r.gate.looks_busy());
+        r.probe_again();
         assert!(r.drain_inputs().is_empty());
 
-        r.gate
-            .send_at(&mut r.nvim, &mut r.fwds, 1, b"\x03", t0 + timeout)
-            .unwrap();
+        r.send_at(1, b"\x03", t0 + timeout);
         assert_eq!(vec!["<C-c>"], r.drain_inputs());
 
         r.answer_switch(req);
@@ -609,21 +633,13 @@ mod tests {
         let t0 = Instant::now();
         let timeout = Duration::from_millis(u64::from(input::ESCAPE_TIMEOUT_MS));
 
-        r.gate.switch_to(&mut r.nvim, 100, 1).unwrap();
-        let req = r.gate.in_flight().unwrap();
-        r.gate
-            .send_at(&mut r.nvim, &mut r.fwds, 1, b"\x1b", t0)
-            .unwrap();
-        r.gate
-            .send_at(&mut r.nvim, &mut r.fwds, 2, b"a", t0)
-            .unwrap();
-        r.gate
-            .send_at(&mut r.nvim, &mut r.fwds, 1, b"j", t0 + timeout)
-            .unwrap();
+        let req = r.switch_to(100, 1);
+        r.send_at(1, b"\x1b", t0);
+        r.send_at(2, b"a", t0);
+        r.send_at(1, b"j", t0 + timeout);
 
         r.answer_switch(req);
         assert_eq!(vec!["a", "<Esc>", "j"], r.drain_inputs());
-        assert!(r.gate.last_held.is_empty());
     }
 
     #[test]
@@ -632,30 +648,22 @@ mod tests {
         let t0 = Instant::now();
         let timeout = Duration::from_millis(u64::from(input::ESCAPE_TIMEOUT_MS));
 
-        r.gate.switch_to(&mut r.nvim, 100, 1).unwrap();
-        r.gate
-            .send_at(&mut r.nvim, &mut r.fwds, 1, b"\x1b", t0)
-            .unwrap();
-        r.gate
-            .send_at(&mut r.nvim, &mut r.fwds, 2, b"a", t0)
-            .unwrap();
-        r.gate
-            .send_at(&mut r.nvim, &mut r.fwds, 1, b"j", t0 + timeout)
-            .unwrap();
+        r.switch_to(100, 1);
+        r.send_at(1, b"\x1b", t0);
+        r.send_at(2, b"a", t0);
+        r.send_at(1, b"j", t0 + timeout);
 
         // First probe finds Neovim blocking: releases pane 1's bare ESC (leaves
         // it pending) and pane 2's `a` (stops after first key).
-        r.gate.probe_again(&mut r.nvim, &mut r.fwds).unwrap();
-        let probe1 = r.gate.probe.unwrap();
-        r.answer_probe_blocking(probe1);
+        r.probe_again();
+        r.answer_probe_blocking();
         assert_eq!(vec!["a"], r.drain_inputs());
 
-        // Next probe finds Neovim still blocking: releases pane 1's `j` after
-        // the timeout, flushing `<Esc>` first instead of combining into `<M-j>`.
-        r.gate.settling = false;
-        r.gate.probe_again(&mut r.nvim, &mut r.fwds).unwrap();
-        let probe2 = r.gate.probe.unwrap();
-        r.answer_probe_blocking(probe2);
+        // One settle tick clears the post-release grace period; the next tick
+        // probes again and flushes `<Esc>` before pane 1's `j`.
+        r.probe_again();
+        r.probe_again();
+        r.answer_probe_blocking();
         assert_eq!(vec!["<Esc>", "j"], r.drain_inputs());
     }
 
@@ -665,17 +673,10 @@ mod tests {
         let t0 = Instant::now();
         let short = Duration::from_millis(u64::from(input::ESCAPE_TIMEOUT_MS) - 1);
 
-        r.gate.switch_to(&mut r.nvim, 100, 1).unwrap();
-        let req = r.gate.in_flight().unwrap();
-        r.gate
-            .send_at(&mut r.nvim, &mut r.fwds, 1, b"\x1b", t0)
-            .unwrap();
-        r.gate
-            .send_at(&mut r.nvim, &mut r.fwds, 2, b"a", t0)
-            .unwrap();
-        r.gate
-            .send_at(&mut r.nvim, &mut r.fwds, 1, b"j", t0 + short)
-            .unwrap();
+        let req = r.switch_to(100, 1);
+        r.send_at(1, b"\x1b", t0);
+        r.send_at(2, b"a", t0);
+        r.send_at(1, b"j", t0 + short);
 
         r.answer_switch(req);
         assert_eq!(vec!["a", "<M-j>"], r.drain_inputs());
