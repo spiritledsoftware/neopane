@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.8](https://github.com/spiritledsoftware/neopane/compare/v0.2.7...v0.2.8) (2026-12-11)
+
+
+### Bug Fixes
+
+* **nvim:** use OptionSet modified instead of removed BufModifiedSet ([#314](https://github.com/spiritledsoftware/neopane/issues/314)) ([f93eff7](https://github.com/spiritledsoftware/neopane/commit/f93eff7391253eabfb21017c820a6b0ce66c36ae))
+
 ## [0.2.7](https://github.com/spiritledsoftware/neopane/compare/v0.2.6...v0.2.7) (2026-12-08)
 
 
