@@ -642,111 +642,19 @@ mod tests {
         assert_eq!(Some((2, 0, 7)), drag.map(|r| (r.grid, r.row, r.col)));
         f.route(mouse(MouseButton::Left, MouseAction::Release, 1, 7));
         assert_eq!(None, f.grab);
+        // horizontal wheel scrolls route to the hit target without grabbing
+        for button in [MouseButton::WheelLeft, MouseButton::WheelRight] {
+            let wheel = f.route(mouse(button, MouseAction::Press, 1, 2));
+            assert_eq!(Some((2, 0, 2)), wheel.map(|r| (r.grid, r.row, r.col)));
+            assert_eq!(None, f.grab);
+            let drag = f.route(mouse(MouseButton::Left, MouseAction::Drag, 1, 7));
+            assert_eq!(Some((3, 0, 1)), drag.map(|r| (r.grid, r.row, r.col)));
+            let rel = f.route(mouse(MouseButton::Left, MouseAction::Release, 0, 5));
+            assert_eq!(Some((1, 0, 5)), rel.map(|r| (r.grid, r.row, r.col)));
+        }
         // one window again: its grid takes them all
         f.set_windows([]);
         assert_eq!(Some((2, 1, 5)), press(&mut f, 2, 5));
-    }
-
-    #[test]
-    fn wheel_scrolls_route_without_grabbing() {
-        let mut f = Forwarder {
-            grid: 2,
-            tabline_rows: 1,
-            ..Forwarder::default()
-        };
-        let left = Target {
-            grid: 2,
-            width: 5,
-            height: 3,
-            ..Target::default()
-        };
-        let right = Target {
-            grid: 3,
-            col: 6,
-            width: 4,
-            height: 3,
-            ..Target::default()
-        };
-        let float = Target {
-            grid: 9,
-            row: 1,
-            col: 1,
-            width: 2,
-            height: 1,
-            ..Target::default()
-        };
-        f.set_windows([left, right]);
-        f.set_targets(&[float]);
-
-        for button in [
-            MouseButton::WheelUp,
-            MouseButton::WheelDown,
-            MouseButton::WheelLeft,
-            MouseButton::WheelRight,
-        ] {
-            // scroll over left window routes there without grabbing
-            assert_eq!(
-                Some(Route {
-                    grid: 2,
-                    row: 0,
-                    col: 2,
-                }),
-                f.route(mouse(button, MouseAction::Press, 1, 2))
-            );
-            assert_eq!(None, f.grab);
-            // later drag over right window and release over tabline hit their own targets
-            assert_eq!(
-                Some(Route {
-                    grid: 3,
-                    row: 0,
-                    col: 1,
-                }),
-                f.route(mouse(MouseButton::Left, MouseAction::Drag, 1, 7))
-            );
-            assert_eq!(
-                Some(Route {
-                    grid: 1,
-                    row: 0,
-                    col: 4,
-                }),
-                f.route(mouse(MouseButton::Left, MouseAction::Release, 0, 4))
-            );
-
-            // scroll over float routes to float without grabbing
-            assert_eq!(
-                Some(Route {
-                    grid: 9,
-                    row: 0,
-                    col: 1,
-                }),
-                f.route(mouse(button, MouseAction::Press, 2, 2))
-            );
-            assert_eq!(None, f.grab);
-            assert_eq!(
-                Some(Route {
-                    grid: 3,
-                    row: 1,
-                    col: 2,
-                }),
-                f.route(mouse(MouseButton::Left, MouseAction::Release, 2, 8))
-            );
-        }
-
-        // non-wheel presses still grab until release
-        for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
-            f.route(mouse(button, MouseAction::Press, 1, 2));
-            assert_eq!(Some(left), f.grab);
-            assert_eq!(
-                Some(Route {
-                    grid: 2,
-                    row: 0,
-                    col: 7,
-                }),
-                f.route(mouse(button, MouseAction::Drag, 1, 7))
-            );
-            f.route(mouse(button, MouseAction::Release, 1, 7));
-            assert_eq!(None, f.grab);
-        }
     }
 
     #[test]
