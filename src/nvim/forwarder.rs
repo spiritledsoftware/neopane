@@ -719,22 +719,23 @@ mod tests {
         let mut nvim = for_test_on(client);
         let mut f = Forwarder::default();
 
-        // Discarding a bare ESC must not leave it pending or armed for timeout.
+        // Discarding a bare ESC followed immediately by `j` (with no flush in
+        // between) must send `j`, not `<M-j>`.
         f.discard(&mut nvim, b"\x1b").unwrap();
         assert!(!f.escape_pending());
         assert_eq!(None, f.escape_deadline());
-        assert!(drain_requests(&mut peer).is_empty());
-
-        // Flushing afterwards sends nothing to Neovim.
-        f.flush_pending(&mut nvim).unwrap();
-        assert!(drain_requests(&mut peer).is_empty());
-
-        // A subsequent key is sent as `j`, not `<M-j>`.
         f.feed(&mut nvim, b"j").unwrap();
         assert_eq!(
             vec![("nvim_input".to_string(), b"j".to_vec())],
             drain_requests(&mut peer)
         );
+
+        // Discarding a bare ESC followed by `flush_pending` sends nothing.
+        f.discard(&mut nvim, b"\x1b").unwrap();
+        assert!(!f.escape_pending());
+        assert_eq!(None, f.escape_deadline());
+        f.flush_pending(&mut nvim).unwrap();
+        assert!(drain_requests(&mut peer).is_empty());
 
         // Focus reports are still tracked even when followed by a bare ESC.
         f.discard(&mut nvim, b"\x1b[I\x1b").unwrap();
