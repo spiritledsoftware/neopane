@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.9](https://github.com/spiritledsoftware/neopane/compare/v0.2.8...v0.2.9) (2026-12-11)
+
+
+### Bug Fixes
+
+* **daemon:** gate closed_late on Capability::Close support ([#316](https://github.com/spiritledsoftware/neopane/issues/316)) ([14d8926](https://github.com/spiritledsoftware/neopane/commit/14d89264944fb3a36de086182b6baaad4d2b67b1)), closes [#308](https://github.com/spiritledsoftware/neopane/issues/308)
+* **daemon:** revert ProviderFocus on failed focus act ([#324](https://github.com/spiritledsoftware/neopane/issues/324)) ([1a71003](https://github.com/spiritledsoftware/neopane/commit/1a71003c6040780275b34ac5d55be77e0e32a664)), closes [#307](https://github.com/spiritledsoftware/neopane/issues/307)
+* **daemon:** track FocusGate ESC timestamps per pane ([#317](https://github.com/spiritledsoftware/neopane/issues/317)) ([b946344](https://github.com/spiritledsoftware/neopane/commit/b9463448e74a1f6ef1b4d93ed35d95c925bee02d)), closes [#309](https://github.com/spiritledsoftware/neopane/issues/309)
+* **daemon:** track in-flight focus targets in ProviderFocus ([#320](https://github.com/spiritledsoftware/neopane/issues/320)) ([caa37ce](https://github.com/spiritledsoftware/neopane/commit/caa37ce5d9d015aceb3daa6a160d7c2bce52d8ab)), closes [#306](https://github.com/spiritledsoftware/neopane/issues/306)
+* **herdr-app:** clear px and approx on zoomed pane in measure ([#321](https://github.com/spiritledsoftware/neopane/issues/321)) ([bd7938e](https://github.com/spiritledsoftware/neopane/commit/bd7938e59586085210317aa5cd5553c5a504868c)), closes [#312](https://github.com/spiritledsoftware/neopane/issues/312)
+* **nvim:** drop pending bare ESC in Forwarder::discard ([#319](https://github.com/spiritledsoftware/neopane/issues/319)) ([7b44d0a](https://github.com/spiritledsoftware/neopane/commit/7b44d0adedbbd7ec8842a94f3df42de06cc1c4b6)), closes [#310](https://github.com/spiritledsoftware/neopane/issues/310)
+* **nvim:** exclude WheelLeft and WheelRight from mouse grab in Forwarder::route ([#323](https://github.com/spiritledsoftware/neopane/issues/323)) ([8e0f804](https://github.com/spiritledsoftware/neopane/commit/8e0f804eea1f58a00636faf4fa2d3496714b7a9f)), closes [#311](https://github.com/spiritledsoftware/neopane/issues/311)
+* **provider:** clear follows_reports on unsupported report_layout after events lines ([#322](https://github.com/spiritledsoftware/neopane/issues/322)) ([ed2f091](https://github.com/spiritledsoftware/neopane/commit/ed2f09113ef969afc9576eae6c911782dcb141a3)), closes [#313](https://github.com/spiritledsoftware/neopane/issues/313)
+
 ## [0.2.8](https://github.com/spiritledsoftware/neopane/compare/v0.2.7...v0.2.8) (2026-12-11)
 
 
