@@ -75,6 +75,9 @@ pub(crate) struct ProviderFocus {
     /// When a pane closed while no focus act landed, for the next one asked
     /// within 1 s.
     closed: Option<Instant>,
+    /// Whether focus is to be read again once no focus act lands: a report
+    /// was ignored while a move to a terminal not asked was heard.
+    recheck: bool,
 }
 
 /// A move heard and not told yet.
@@ -114,6 +117,9 @@ struct Asked {
     known: Option<Vec<TerminalId>>,
     /// Since the first of those in flight was asked.
     flight: Flight,
+    /// Where focus was last settled, or the last focus act in this flight
+    /// that succeeded, to fall back to if the flight ends in failure.
+    fallback: Option<TerminalId>,
 }
 
 /// What happened since the first focus act still in flight was asked.
@@ -136,8 +142,7 @@ impl ProviderFocus {
         match &self.last {
             Last::Unknown => false,
             Last::Settled(s) => s == t,
-            // one that failed or was replaced doesn't land
-            Last::Asked(a) => a.terminal == *t && (!a.in_flight.is_empty() || a.until.is_some()),
+            Last::Asked(a) => a.terminal == *t,
         }
     }
 
@@ -145,13 +150,22 @@ impl ProviderFocus {
     /// focus parked or to ask again: it's newer.
     pub(crate) fn asked(&mut self, t: TerminalId) {
         self.reask = None;
-        let (mut in_flight, mut known, mut flight) = match std::mem::take(&mut self.last) {
-            Last::Asked(a) if !a.in_flight.is_empty() => (a.in_flight, a.known, a.flight),
-            Last::Asked(a) => (Vec::new(), a.known, Flight::default()),
-            Last::Settled(s) => (Vec::new(), Some(vec![s]), Flight::default()),
-            Last::Unknown => (Vec::new(), None, Flight::default()),
+        let (mut in_flight, mut known, mut flight, fallback) = match std::mem::take(&mut self.last)
+        {
+            Last::Asked(a) if !a.in_flight.is_empty() => {
+                (a.in_flight, a.known, a.flight, a.fallback)
+            }
+            Last::Asked(a) => (Vec::new(), a.known, Flight::default(), Some(a.terminal)),
+            Last::Settled(s) => (
+                Vec::new(),
+                Some(vec![s.clone()]),
+                Flight::default(),
+                Some(s),
+            ),
+            Last::Unknown => (Vec::new(), None, Flight::default(), None),
         };
         if in_flight.is_empty() {
+            self.recheck = false;
             flight.closed = self.closed.take().is_some();
         }
         if let Some(k) = known.as_mut().filter(|k| !k.contains(&t)) {
@@ -165,6 +179,7 @@ impl ProviderFocus {
             until: None,
             known,
             flight,
+            fallback,
         });
     }
 
@@ -179,10 +194,22 @@ impl ProviderFocus {
         };
         a.in_flight.remove(i);
         if let Some(last) = a.in_flight.last() {
+            if done {
+                a.fallback = Some(t.clone());
+            }
             a.terminal = last.clone();
-        } else if done {
+            return;
+        }
+        let f = std::mem::take(&mut a.flight);
+        self.recheck = f.ignored && f.heard.iter().any(|h| !f.asked.contains(h));
+        if done {
             a.terminal = t.clone();
             a.until = Some(now + Duration::from_millis(ECHO_MS));
+        } else {
+            self.last = match a.fallback.take() {
+                Some(prev) => Last::Settled(prev),
+                None => Last::Unknown,
+            };
         }
     }
 
@@ -219,6 +246,7 @@ impl ProviderFocus {
                 .as_ref()
                 .is_some_and(|h| h.closed && h.parked.is_some());
         self.last = Last::Settled(t.clone());
+        self.recheck = false;
         self.ends_hold(user);
         user
     }
@@ -403,14 +431,10 @@ impl ProviderFocus {
     /// was ignored as one landed, while a move to a terminal not asked was
     /// heard. Asked once.
     pub(crate) fn take_recheck(&mut self) -> bool {
-        let Last::Asked(a) = &mut self.last else {
-            return false;
-        };
-        if !a.in_flight.is_empty() {
+        if self.landing() {
             return false;
         }
-        let f = std::mem::take(&mut a.flight);
-        f.ignored && f.heard.iter().any(|h| !f.asked.contains(h))
+        std::mem::take(&mut self.recheck)
     }
 }
 
@@ -499,5 +523,57 @@ mod tests {
         f.asked(t("g"));
         assert!(f.heard(&t("h"), now + JUST_CLOSED));
         assert!(f.reported(&t("h")));
+    }
+
+    #[test]
+    fn failed_focus_reverts_to_settled() {
+        let now = Instant::now();
+        // reporting the previously settled terminal is not a user move
+        let mut f = ProviderFocus::default();
+        f.reported(&t("t1"));
+        f.asked(t("t2"));
+        f.ended(&t("t2"), false, now);
+        assert!(!f.has_focused(&t("t2")));
+        assert!(!f.reported(&t("t1")));
+
+        // reporting another terminal (or the failed target itself) is a user move
+        for moved in ["t3", "t2"] {
+            let mut f = ProviderFocus::default();
+            f.reported(&t("t1"));
+            f.asked(t("t2"));
+            f.ended(&t("t2"), false, now);
+            assert!(f.reported(&t(moved)));
+        }
+    }
+
+    #[test]
+    fn failed_focus_keeps_earlier_succeeded_act_in_flight() {
+        let now = Instant::now();
+        let mut f = ProviderFocus::default();
+        f.reported(&t("t1"));
+        f.asked(t("t3"));
+        f.asked(t("t1"));
+        f.ended(&t("t3"), true, now);
+        f.ended(&t("t1"), false, now);
+        assert!(!f.has_focused(&t("t1")));
+        assert!(!f.reported(&t("t3")));
+
+        let mut f = ProviderFocus::default();
+        f.reported(&t("t1"));
+        f.asked(t("t3"));
+        f.asked(t("t1"));
+        f.ended(&t("t3"), true, now);
+        f.ended(&t("t1"), false, now);
+        assert!(f.reported(&t("t1")));
+    }
+
+    #[test]
+    fn failed_focus_from_unknown_returns_to_unknown() {
+        let (mut f, now) = (ProviderFocus::default(), Instant::now());
+        f.asked(t("t1"));
+        f.ended(&t("t1"), false, now);
+        assert!(!f.has_focused(&t("t1")));
+        assert!(!f.reported(&t("t2")));
+        assert!(f.settled_on(&t("t2")));
     }
 }
