@@ -29,6 +29,7 @@
 //!
 //! A failed write leaves the switch in flight: Neovim's connection is gone.
 
+use std::collections::HashMap;
 use std::io;
 use std::time::{Duration, Instant};
 
@@ -62,11 +63,11 @@ pub(crate) struct FocusGate {
     /// What waits for the switch in flight, in the order it came. Never
     /// nonempty without `pending`.
     pub queue: Vec<Item>,
-    /// The pane and arrival time of the last read that went to its forwarder,
-    /// held or direct and leaving an ESC waiting. That ESC is the Escape key
-    /// if the next held read of the pane came a timeout later. Cleared when
-    /// the queue is through.
-    last_held: Option<(u32, Instant)>,
+    /// For each pane, the arrival time of the last read that went to its
+    /// forwarder, held or direct and leaving an ESC waiting. That ESC is the
+    /// Escape key if the next held read of the same pane came a timeout later.
+    /// Cleared when the queue is through.
+    last_held: HashMap<u32, Instant>,
 }
 
 /// A request, and the pane whose window it makes current.
@@ -152,13 +153,22 @@ impl FocusGate {
             // An ESC left waiting starts the clock for a read held behind a
             // switch begun before the escape timer fires.
             if fwd.escape_pending() {
-                self.last_held = Some((pane, at));
+                self.last_held.insert(pane, at);
+            } else {
+                self.last_held.remove(&pane);
             }
             return Ok(());
         }
         if self.looks_busy()
             && let Some(fwd) = panes.aim_forwarder(pane)
-            && is_lone_interrupt(fwd, &self.queue, self.last_held, pane, bytes, at)
+            && is_lone_interrupt(
+                fwd,
+                &self.queue,
+                self.last_held.get(&pane).copied(),
+                pane,
+                bytes,
+                at,
+            )
         {
             forwarder::interrupt(nvim)?;
             log::trace_since(Point::HeldInput, u64::from(pane), at);
@@ -230,8 +240,8 @@ impl FocusGate {
                     let Some(fwd) = panes.aim_forwarder(pane) else {
                         continue;
                     };
-                    flush_if_timed_out(self.last_held, fwd, nvim, pane, at)?;
-                    self.last_held = Some((pane, at));
+                    flush_if_timed_out(self.last_held.get(&pane).copied(), fwd, nvim, at)?;
+                    self.last_held.insert(pane, at);
                     let rest = &bytes[read..];
                     if failed && pane == switching.pane {
                         fwd.discard(nvim, rest)?;
@@ -242,7 +252,7 @@ impl FocusGate {
             }
         }
         self.pending = None;
-        self.last_held = None;
+        self.last_held.clear();
         Ok(())
     }
 
@@ -296,7 +306,14 @@ impl FocusGate {
                 continue;
             };
             let lone = panes.aim_forwarder(*pane).is_some_and(|fwd| {
-                is_lone_interrupt(fwd, &self.queue[..i], self.last_held, *pane, bytes, *at)
+                is_lone_interrupt(
+                    fwd,
+                    &self.queue[..i],
+                    self.last_held.get(pane).copied(),
+                    *pane,
+                    bytes,
+                    *at,
+                )
             });
             if lone {
                 forwarder::interrupt(nvim)?;
@@ -355,9 +372,9 @@ impl FocusGate {
                 continue;
             };
             if *read == 0 {
-                flush_if_timed_out(self.last_held, fwd, nvim, *pane, *at)?;
+                flush_if_timed_out(self.last_held.get(pane).copied(), fwd, nvim, *at)?;
             }
-            self.last_held = Some((*pane, *at));
+            self.last_held.insert(*pane, *at);
             let fed = fwd.feed_key(nvim, &bytes[*read..])?;
             if fed.sent_input {
                 log::trace_since(Point::HeldInput, u64::from(*pane), *at);
@@ -375,43 +392,41 @@ impl FocusGate {
     }
 }
 
-/// Before a held read of `pane` that came at `at` goes to `fwd`: an ESC
-/// waiting from the last held read, of the same pane, is the Escape key if
-/// that read came `ESCAPE_TIMEOUT_MS` or more earlier. The escape timer can't
-/// say so while input is held. (With kitty flags on, nothing is flushed.)
+/// Before a held read of a pane that came at `at` goes to `fwd`: an ESC
+/// waiting from `last`, the pane's last held read, is the Escape key if that
+/// read came `ESCAPE_TIMEOUT_MS` or more earlier. The escape timer can't say
+/// so while input is held. (With kitty flags on, nothing is flushed.)
 fn flush_if_timed_out(
-    last: Option<(u32, Instant)>,
+    last: Option<Instant>,
     fwd: &mut Forwarder,
     nvim: &mut Nvim,
-    pane: u32,
     at: Instant,
 ) -> forwarder::Result<()> {
-    if timed_out(last, pane, at) {
+    if timed_out(last, at) {
         fwd.flush_pending(nvim)?;
     }
     Ok(())
 }
 
-/// Whether a read of `pane` that came at `at` came a timeout after `last`,
-/// the last held read, if that was of `pane` too.
-fn timed_out(last: Option<(u32, Instant)>, pane: u32, at: Instant) -> bool {
-    last.is_some_and(|(last_pane, last_at)| {
-        last_pane == pane
-            && at.saturating_duration_since(last_at)
-                >= Duration::from_millis(u64::from(input::ESCAPE_TIMEOUT_MS))
+/// Whether a read that came at `at` came a timeout after `last`, the pane's
+/// last held read.
+fn timed_out(last: Option<Instant>, at: Instant) -> bool {
+    last.is_some_and(|last_at| {
+        at.saturating_duration_since(last_at)
+            >= Duration::from_millis(u64::from(input::ESCAPE_TIMEOUT_MS))
     })
 }
 
 /// Whether `bytes`, the read of `pane` that came at `at`, is Ctrl-C and
 /// nothing else, after what `fwd`, the pane's forwarder, has read and then
 /// the pane's reads in `held`: they end between keys, so the Ctrl-C joins
-/// none of them, and they read the same without it. `last` is the last held
-/// read before `held`, as `FocusGate::last_held`. Reads from a copy of the
-/// parser.
+/// none of them, and they read the same without it. `last` is `pane`'s last
+/// held read before `held`, from `FocusGate::last_held`. Reads from a copy of
+/// the parser.
 fn is_lone_interrupt(
     fwd: &Forwarder,
     held: &[Item],
-    mut last: Option<(u32, Instant)>,
+    mut last: Option<Instant>,
     pane: u32,
     bytes: &[u8],
     at: Instant,
@@ -428,15 +443,15 @@ fn is_lone_interrupt(
             continue;
         };
         if *p == pane {
-            if *read == 0 && timed_out(last, pane, *a) {
+            if *read == 0 && timed_out(last, *a) {
                 let _ = parser.flush_pending();
             }
             parser.feed(&b[*read..]);
             while parser.next().is_some() {}
+            last = Some(*a);
         }
-        last = Some((*p, *a));
     }
-    if timed_out(last, pane, at) {
+    if timed_out(last, at) {
         let _ = parser.flush_pending();
     }
     if !parser.at_ground() {
@@ -459,4 +474,211 @@ pub(crate) fn is_blocking(result: &mut Decoder<'_>) -> rpc::Result<bool> {
         pairs -= 1;
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+    use std::os::unix::net::UnixStream;
+
+    use super::*;
+    use crate::nvim::framer::Framer;
+    use crate::nvim::msgpack;
+    use crate::nvim::nvim::for_test_on;
+
+    struct Fwds([Forwarder; 3]);
+
+    impl AimForwarder for Fwds {
+        fn aim_forwarder(&mut self, pane: u32) -> Option<&mut Forwarder> {
+            self.0.get_mut(pane as usize)
+        }
+    }
+
+    struct Rig {
+        gate: FocusGate,
+        nvim: Nvim,
+        peer: UnixStream,
+        framer: Framer,
+        fwds: Fwds,
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            let (ours, peer) = UnixStream::pair().unwrap();
+            peer.set_nonblocking(true).unwrap();
+            let fwd = || Forwarder {
+                ctrl_q_quits: false,
+                send_focus: false,
+                ..Forwarder::default()
+            };
+            Rig {
+                gate: FocusGate::default(),
+                nvim: for_test_on(ours),
+                peer,
+                framer: Framer::default(),
+                fwds: Fwds([fwd(), fwd(), fwd()]),
+            }
+        }
+
+        fn switch_to(&mut self, win: i64, pane: u32) -> u32 {
+            self.gate.switch_to(&mut self.nvim, win, pane).unwrap();
+            self.gate.in_flight().unwrap()
+        }
+
+        fn send_at(&mut self, pane: u32, bytes: &[u8], at: Instant) {
+            self.gate
+                .send_at(&mut self.nvim, &mut self.fwds, pane, bytes, at)
+                .unwrap();
+        }
+
+        fn probe_again(&mut self) {
+            self.gate
+                .probe_again(&mut self.nvim, &mut self.fwds)
+                .unwrap();
+        }
+
+        fn drain_rpc(&mut self) -> (Vec<String>, Option<u32>) {
+            let mut buf = [0u8; 4096];
+            loop {
+                match self.peer.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => self.framer.feed(&buf[..n]),
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e) => panic!("peer read: {e}"),
+                }
+            }
+            let mut keys = Vec::new();
+            let mut probe = None;
+            while let Some(raw) = self.framer.next().unwrap() {
+                match rpc::parse(raw).unwrap() {
+                    rpc::Message::Request {
+                        method: b"nvim_input",
+                        mut params,
+                        ..
+                    } => {
+                        assert_eq!(1, rpc::expect_array(&mut params).unwrap());
+                        let s = rpc::expect_str(&mut params).unwrap();
+                        keys.push(String::from_utf8_lossy(s).into_owned());
+                    }
+                    rpc::Message::Request {
+                        id,
+                        method: b"nvim_get_mode",
+                        ..
+                    } => probe = Some(id),
+                    _ => {}
+                }
+            }
+            (keys, probe)
+        }
+
+        fn drain_inputs(&mut self) -> Vec<String> {
+            self.drain_rpc().0
+        }
+
+        fn answer_switch(&mut self, req: u32) {
+            self.gate
+                .answered(
+                    &mut self.nvim,
+                    &mut self.fwds,
+                    req,
+                    None,
+                    Decoder::of(&[0xc0]),
+                )
+                .unwrap();
+        }
+
+        fn answer_probe_blocking(&mut self) {
+            let (keys, probe) = self.drain_rpc();
+            assert!(keys.is_empty(), "unexpected inputs before probe: {keys:?}");
+            let probe_id = probe.expect("expected nvim_get_mode probe");
+            let mut buf = Vec::new();
+            msgpack::write_map_header(&mut buf, 1);
+            msgpack::write_str(&mut buf, "blocking");
+            msgpack::write_bool(&mut buf, true);
+            self.gate
+                .answered(
+                    &mut self.nvim,
+                    &mut self.fwds,
+                    probe_id,
+                    None,
+                    Decoder::of(&buf),
+                )
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn busy_ctrl_c_bypasses_queue_after_intervening_other_pane_read() {
+        let mut r = Rig::new();
+        let t0 = Instant::now();
+        let timeout = Duration::from_millis(u64::from(input::ESCAPE_TIMEOUT_MS));
+
+        let req = r.switch_to(100, 1);
+        r.send_at(1, b"\x1b", t0);
+        r.send_at(2, b"j", t0);
+
+        r.probe_again();
+        assert!(r.drain_inputs().is_empty());
+
+        r.send_at(1, b"\x03", t0 + timeout);
+        assert_eq!(vec!["<C-c>"], r.drain_inputs());
+
+        r.answer_switch(req);
+        assert_eq!(vec!["j", "<Esc>"], r.drain_inputs());
+    }
+
+    #[test]
+    fn answered_flushes_timed_out_esc_after_intervening_other_pane_read() {
+        let mut r = Rig::new();
+        let t0 = Instant::now();
+        let timeout = Duration::from_millis(u64::from(input::ESCAPE_TIMEOUT_MS));
+
+        let req = r.switch_to(100, 1);
+        r.send_at(1, b"\x1b", t0);
+        r.send_at(2, b"a", t0);
+        r.send_at(1, b"j", t0 + timeout);
+
+        r.answer_switch(req);
+        assert_eq!(vec!["a", "<Esc>", "j"], r.drain_inputs());
+    }
+
+    #[test]
+    fn release_flushes_timed_out_esc_after_intervening_other_pane_read() {
+        let mut r = Rig::new();
+        let t0 = Instant::now();
+        let timeout = Duration::from_millis(u64::from(input::ESCAPE_TIMEOUT_MS));
+
+        r.switch_to(100, 1);
+        r.send_at(1, b"\x1b", t0);
+        r.send_at(2, b"a", t0);
+        r.send_at(1, b"j", t0 + timeout);
+
+        // First probe finds Neovim blocking: releases pane 1's bare ESC (leaves
+        // it pending) and pane 2's `a` (stops after first key).
+        r.probe_again();
+        r.answer_probe_blocking();
+        assert_eq!(vec!["a"], r.drain_inputs());
+
+        // One settle tick clears the post-release grace period; the next tick
+        // probes again and flushes `<Esc>` before pane 1's `j`.
+        r.probe_again();
+        r.probe_again();
+        r.answer_probe_blocking();
+        assert_eq!(vec!["<Esc>", "j"], r.drain_inputs());
+    }
+
+    #[test]
+    fn same_pane_reads_within_escape_timeout_still_combine() {
+        let mut r = Rig::new();
+        let t0 = Instant::now();
+        let short = Duration::from_millis(u64::from(input::ESCAPE_TIMEOUT_MS) - 1);
+
+        let req = r.switch_to(100, 1);
+        r.send_at(1, b"\x1b", t0);
+        r.send_at(2, b"a", t0);
+        r.send_at(1, b"j", t0 + short);
+
+        r.answer_switch(req);
+        assert_eq!(vec!["a", "<M-j>"], r.drain_inputs());
+    }
 }
