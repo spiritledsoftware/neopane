@@ -151,7 +151,7 @@ impl Stepped {
             at("ev")
         );
         let report = format!(
-            r#"read _ < '{}'; f=$(cat '{}')
+            r#"read code < '{}'; [ -n "$code" ] && exit "$code"; f=$(cat '{}')
                t='{{"rect":[0,0,1,1],"terminal":'
                echo "{{\"areas\":[{{\"id\":\"w\",\"terminals\":[$t\"a\"}},$t\"b\"}},$t\"c\"}}]}}],\"focus\":\"$f\"}}""#,
             at("rep"),
@@ -212,6 +212,11 @@ impl Stepped {
     fn end_report(&mut self, focus: &str) -> Vec<ProviderEvent> {
         std::fs::write(self.dir.join("focus"), focus).unwrap();
         std::fs::write(self.dir.join("rep"), "\n").unwrap();
+        self.until(|_, answered| answered == 1)
+    }
+
+    fn end_report_with(&mut self, exit_code: i32) -> Vec<ProviderEvent> {
+        std::fs::write(self.dir.join("rep"), format!("{exit_code}\n")).unwrap();
         self.until(|_, answered| answered == 1)
     }
 }
@@ -348,4 +353,39 @@ fn a_lines_focus_waiting_for_a_report_is_told_as_heard_at_once() {
     assert_eq!(vec![heard, ProviderEvent::LayoutChanged], told);
     s.ask(Ask::ReportLayout);
     assert_eq!(vec![focused("c")], s.end_report("c"));
+}
+
+#[test]
+fn unsupported_report_ends_waiting_even_after_an_events_line() {
+    let mut s = Stepped::new("unsupported-report", Duration::from_secs(5));
+
+    // A stale successful report started before a newer events line still does
+    // not overwrite the newer focus.
+    s.ask(Ask::ReportLayout);
+    let told = s.line(r#"{"focus":"b"}"#);
+    assert_eq!(
+        vec![
+            ProviderEvent::FocusHeard(TerminalId::from("b")),
+            ProviderEvent::LayoutChanged,
+        ],
+        told
+    );
+    assert!(s.end_report("a").is_empty());
+
+    // An unsupported report (exit 69) ends waiting even when an events line
+    // arrived while it was in flight, emitting that line's focus and letting
+    // subsequent lines emit Focused directly.
+    s.ask(Ask::ReportLayout);
+    let told = s.line(r#"{"focus":"c"}"#);
+    assert_eq!(
+        vec![
+            ProviderEvent::FocusHeard(TerminalId::from("c")),
+            ProviderEvent::LayoutChanged,
+        ],
+        told
+    );
+    assert_eq!(vec![focused("c")], s.end_report_with(69));
+
+    let told = s.line(r#"{"focus":"a"}"#);
+    assert_eq!(vec![focused("a"), ProviderEvent::LayoutChanged], told);
 }
