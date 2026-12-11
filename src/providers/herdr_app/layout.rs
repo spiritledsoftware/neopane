@@ -237,6 +237,8 @@ fn measure(
     let all = match zoomed.and_then(|z| all.iter().find(|p| p.id == z)) {
         Some(p) => vec![Pane {
             rect: [0.0, 0.0, 1.0, 1.0],
+            px: false,
+            approx: false,
             ..*p
         }],
         None => all,
@@ -622,5 +624,63 @@ mod tests {
             let report = layout(&doc, &[], Some(&status)).unwrap().0;
             assert_eq!(report["focus"], terminal, "{pane}");
         }
+    }
+
+    #[test]
+    fn zoomed_px_or_approx_pane_measures_the_window_while_unzoomed_and_doubled_stay_excluded() {
+        let doc = json!({"spaces": [{"tabs": [
+            {"id": "tb1", "root": {
+                "type": "row", "id": "tb1", "children": [
+                    block("p_px", json!({"terminal": "t_px"}), json!({"px": 200})),
+                    block("p_approx", json!({"terminal": "t_approx"}), json!({"weight": 1})),
+                ]
+            }},
+            {"id": "tb2", "root": {
+                "type": "row", "id": "tb2", "children": [
+                    block("p_dup1", json!({"terminal": "t_dup"}), json!({"px": 200})),
+                    block("p_dup2", json!({"terminal": "t_dup"}), json!({"weight": 1})),
+                ]
+            }},
+        ]}]});
+        let listed = [
+            term("t_px", [100, 40]),
+            term("t_approx", [120, 40]),
+            term("t_dup", [100, 40]),
+        ];
+        let status = json!({"tab": "tb1", "font_size": 14.0});
+
+        // Unzoomed: both panes are px or approx, so neither measures the tab.
+        assert_eq!(
+            measure_window(&doc, &listed, &status, None).unwrap(),
+            Measure {
+                chrome: [5, 4],
+                extent: [None, None],
+            }
+        );
+        // Zoomed on the px pane: fills the tab, so its cells plus chrome give the extent.
+        assert_eq!(
+            measure_window(&doc, &listed, &status, Some("p_px")).unwrap(),
+            Measure {
+                chrome: [5, 4],
+                extent: [Some(105.0), Some(44.0)],
+            }
+        );
+        // Zoomed on the approx sibling pane: likewise fills the tab.
+        assert_eq!(
+            measure_window(&doc, &listed, &status, Some("p_approx")).unwrap(),
+            Measure {
+                chrome: [5, 4],
+                extent: [Some(125.0), Some(44.0)],
+            }
+        );
+        // Doubled terminal stays excluded even when zoomed.
+        let dup_status = json!({"tab": "tb2", "font_size": 14.0});
+        assert_eq!(
+            measure_window(&doc, &listed, &dup_status, Some("p_dup1")).unwrap(),
+            Measure {
+                chrome: [5, 4],
+                extent: [None, None],
+            }
+        );
     }
 }
