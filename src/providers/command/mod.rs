@@ -654,7 +654,8 @@ impl CommandProvider {
                 l.current = None;
             }
             if r.cap == Capability::ReportLayout
-                && r.lines_seen_before == self.lines_seen
+                && (r.lines_seen_before == self.lines_seen
+                    || (!r.timed_out && matches!(outcome, Outcome::Unsupported)))
                 && self.command(Capability::Events).is_some()
             {
                 self.report_ended(&outcome, r.timed_out, after_acts);
@@ -678,11 +679,11 @@ impl CommandProvider {
         self.arm_timer(now);
     }
 
-    /// A report that started after `events`' last line ended as
-    /// `outcome`, or ran past its time if `timed_out`, having started
-    /// after the last focus act ended if `after_acts`: what
-    /// [`focus_to_tell`] says is done. Exit 69 ends lines' waiting: no
-    /// report will come for them.
+    /// A report that started after `events`' last line — or any
+    /// non-timed-out unsupported report — ended as `outcome`, or ran past
+    /// its time if `timed_out`, having started after the last focus act
+    /// ended if `after_acts`: what [`focus_to_tell`] says is done. Exit 69
+    /// ends lines' waiting: no report will come for them.
     fn report_ended(&mut self, outcome: &Outcome, timed_out: bool, after_acts: bool) {
         let read = match outcome {
             _ if timed_out => None,
