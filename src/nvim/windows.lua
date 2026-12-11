@@ -363,18 +363,22 @@ end
 -- At 'laststatus' 0 Neovim redraws nothing when a statusline only the daemon
 -- draws changes: it's told, and asks for them again. A clock in one waits
 -- for the next redraw.
+local function note_statuslines()
+  if vim.go.laststatus == 0 then note('statuslines') end
+end
 api.nvim_create_autocmd('OptionSet', {
   group = group,
-  pattern = { 'statusline', 'fillchars', 'laststatus' },
-  callback = function()
-    if vim.go.laststatus == 0 then note('statuslines') end
-  end,
+  pattern = { 'statusline', 'fillchars', 'laststatus', 'modified' },
+  callback = note_statuslines,
 })
-api.nvim_create_autocmd({ 'WinEnter', 'BufEnter', 'ModeChanged', 'BufModifiedSet' }, {
+api.nvim_create_autocmd({ 'WinEnter', 'BufEnter', 'ModeChanged' }, {
   group = group,
-  callback = function()
-    if vim.go.laststatus == 0 then note('statuslines') end
-  end,
+  callback = note_statuslines,
+})
+-- Neovim 0.12; 0.13 removed BufModifiedSet and fires OptionSet for 'modified'.
+pcall(api.nvim_create_autocmd, 'BufModifiedSet', {
+  group = group,
+  callback = note_statuslines,
 })
 
 local refresh_layout
@@ -2226,16 +2230,24 @@ local function report_unsaved()
   unsaved_told = files
   note('unsaved', files, ask)
 end
+local function mark_unsaved_dirty()
+  unsaved_dirty = true
+end
 api.nvim_create_autocmd('SafeState', { group = group, callback = report_unsaved })
-api.nvim_create_autocmd({ 'BufModifiedSet', 'BufNew', 'BufFilePost', 'BufWritePost', 'BufUnload', 'BufDelete', 'BufWipeout' }, {
+api.nvim_create_autocmd({ 'BufNew', 'BufFilePost', 'BufWritePost', 'BufUnload', 'BufDelete', 'BufWipeout' }, {
   group = group,
-  callback = function() unsaved_dirty = true end,
+  callback = mark_unsaved_dirty,
 })
--- what else 'changed' reads
+-- what else 'changed' reads, and 'modified' in Neovim 0.13+
 api.nvim_create_autocmd('OptionSet', {
   group = group,
-  pattern = { 'buftype', 'fileformat', 'endofline', 'fixendofline', 'bomb' },
-  callback = function() unsaved_dirty = true end,
+  pattern = { 'buftype', 'fileformat', 'endofline', 'fixendofline', 'bomb', 'modified' },
+  callback = mark_unsaved_dirty,
+})
+-- Neovim 0.12; 0.13 removed BufModifiedSet and fires OptionSet for 'modified'.
+pcall(api.nvim_create_autocmd, 'BufModifiedSet', {
+  group = group,
+  callback = mark_unsaved_dirty,
 })
 
 --- The daemon is going unattached: at the next SafeState, the unsaved
