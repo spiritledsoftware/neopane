@@ -68,7 +68,13 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        HOMEBREW_NO_INSTALL_CLEANUP=1 brew install tmux
+        unset HOMEBREW_NO_AUTO_UPDATE HOMEBREW_NO_INSTALL_FROM_API
+        HOMEBREW_API_AUTO_UPDATE_SECS=1 brew update
+        if brew list --formula tmux >/dev/null 2>&1; then
+          HOMEBREW_NO_INSTALL_CLEANUP=1 brew upgrade tmux
+        else
+          HOMEBREW_NO_INSTALL_CLEANUP=1 brew install tmux
+        fi
         tmux -V
 
     - name: Install tmux (Linux)
