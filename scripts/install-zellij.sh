@@ -30,7 +30,7 @@ Linux-aarch64)
 esac
 DIR=${1:-$HOME/zellij}
 mkdir -p "$DIR"
-curl -fsSL --retry 3 -o "$DIR/$ASSET" \
+curl -fsSL --retry 3 --connect-timeout 15 -o "$DIR/$ASSET" \
   "https://github.com/zellij-org/zellij/releases/download/$VERSION/$ASSET"
 if command -v sha256sum >/dev/null; then
   echo "$SUM  $DIR/$ASSET" | sha256sum -c -

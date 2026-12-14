@@ -4,9 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -15,121 +20,72 @@ jobs:
   test:
     name: fmt, clippy, test (stable)
     runs-on: macos-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-      - name: Install Neovim
-        run: |
-          brew install neovim
-          nvim --version
-          nvim --headless -u NONE '+lua if vim.fn.has("nvim-0.12") == 0 then vim.cmd("cquit 1") end' +qa || {
-            echo "::error::Neovim 0.12 or newer is required"
-            exit 1
-          }
-      - name: Install tmux
-        run: |
-          brew install tmux
-          tmux -V
-      - name: Install zellij
-        run: |
-          scripts/install-zellij.sh "$HOME/zellij"
-          echo "$HOME/zellij" >> "$GITHUB_PATH"
-      - name: Install herdr
-        run: |
-          scripts/install-herdr.sh "$HOME/herdr"
-          echo "$HOME/herdr" >> "$GITHUB_PATH"
-      - name: Install hc
-        run: |
-          scripts/install-hc.sh /tmp/hc
-          echo /tmp/hc >> "$GITHUB_PATH"
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test --no-fail-fast
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - uses: ./.github/actions/setup-test-tools
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo nextest run --profile ci --locked --no-fail-fast
+      - run: cargo test --doc --locked
 
   linux:
     name: fmt, clippy, test (Linux)
     runs-on: ubuntu-latest
-    env:
-      # Neovim's release tarball: apt's Neovim is too old
-      NVIM_VERSION: v0.12.6
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-      - name: Install Neovim
-        run: |
-          curl -fsSL --retry 3 -o nvim.tar.gz \
-            "https://github.com/neovim/neovim/releases/download/${NVIM_VERSION}/nvim-linux-x86_64.tar.gz"
-          mkdir -p "$HOME/nvim"
-          tar -xzf nvim.tar.gz -C "$HOME/nvim" --strip-components=1
-          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/nvim/bin:$PATH"
-          nvim --version
-          nvim --headless -u NONE '+lua if vim.fn.has("nvim-0.12") == 0 then vim.cmd("cquit 1") end' +qa || {
-            echo "::error::Neovim 0.12 or newer is required"
-            exit 1
-          }
-      - name: Install tmux
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tmux
-          tmux -V
-      - name: Install zellij
-        run: |
-          scripts/install-zellij.sh "$HOME/zellij"
-          echo "$HOME/zellij" >> "$GITHUB_PATH"
-      - name: Install herdr
-        run: |
-          scripts/install-herdr.sh "$HOME/herdr"
-          echo "$HOME/herdr" >> "$GITHUB_PATH"
-      - name: Install hc
-        run: |
-          scripts/install-hc.sh /tmp/hc
-          echo /tmp/hc >> "$GITHUB_PATH"
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test --no-fail-fast
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - uses: ./.github/actions/setup-test-tools
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo nextest run --profile ci --locked --no-fail-fast
+      - run: cargo test --doc --locked
 
   # On Linux: the toolchain is what it checks, and macOS runners can be
   # scarce enough that a required job waits for one in vain
   msrv:
     name: test (MSRV 1.88)
     runs-on: ubuntu-latest
-    env:
-      # Neovim's release tarball: apt's Neovim is too old
-      NVIM_VERSION: v0.12.6
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       # Keep the version in step with rust-version in Cargo.toml
       - uses: dtolnay/rust-toolchain@1.88.0
+      - name: Check MSRV matches Cargo.toml
+        run: |
+          msrv=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].rust_version')
+          actual=$(rustc --version | awk '{print $2}')
+          case "$actual" in
+            "$msrv" | "$msrv".*) ;;
+            *)
+              echo "::error::MSRV job runs rustc $actual, but Cargo.toml declares rust-version = \"$msrv\""
+              exit 1
+              ;;
+          esac
       - uses: Swatinem/rust-cache@v2
-      - name: Install Neovim
-        run: |
-          curl -fsSL --retry 3 -o nvim.tar.gz \
-            "https://github.com/neovim/neovim/releases/download/${NVIM_VERSION}/nvim-linux-x86_64.tar.gz"
-          mkdir -p "$HOME/nvim"
-          tar -xzf nvim.tar.gz -C "$HOME/nvim" --strip-components=1
-          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
-      - name: Install tmux
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tmux
-      - name: Install zellij
-        run: |
-          scripts/install-zellij.sh "$HOME/zellij"
-          echo "$HOME/zellij" >> "$GITHUB_PATH"
-      - name: Install herdr
-        run: |
-          scripts/install-herdr.sh "$HOME/herdr"
-          echo "$HOME/herdr" >> "$GITHUB_PATH"
-      - name: Install hc
-        run: |
-          scripts/install-hc.sh /tmp/hc
-          echo /tmp/hc >> "$GITHUB_PATH"
-      - run: cargo check --all-targets
-      - run: cargo test --no-fail-fast
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - uses: ./.github/actions/setup-test-tools
+      - run: cargo nextest run --profile ci --locked --no-fail-fast
+      - run: cargo test --doc --locked

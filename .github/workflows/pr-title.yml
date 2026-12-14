@@ -2,17 +2,22 @@ name: PR title
 
 # Pull requests are squashed, and the PR title becomes the commit subject on main, which release-please reads for the
 # next version and the changelog. So the title must be a Conventional Commit: `feat: ...`, `fix(tmux): ...`.
-# pull_request_target so it runs on forks' PRs too; it checks out nothing and runs none of the PR's code.
+# Standard pull_request works on fork PRs too with a read-only GITHUB_TOKEN; it checks out nothing and needs no secrets.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize]
 
 permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   title:
     name: Conventional Commit title
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       pull-requests: read
     steps:

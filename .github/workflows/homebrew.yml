@@ -35,6 +35,7 @@ jobs:
     # Forks have no tap to write to.
     if: github.repository_owner == 'spiritledsoftware'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -76,7 +77,7 @@ jobs:
             echo "::notice::the tap has neopane $current, newer than $version: left alone"
             exit 0
           fi
-          gh release download "$TAG" --pattern SHA256SUMS --dir "$RUNNER_TEMP" --repo "$GITHUB_REPOSITORY"
+          gh release download "$TAG" --pattern SHA256SUMS --dir "$RUNNER_TEMP" --clobber --repo "$GITHUB_REPOSITORY"
           scripts/homebrew-formula.sh "$version" "$RUNNER_TEMP/SHA256SUMS" > tap/Formula/neopane.rb
           ruby -c tap/Formula/neopane.rb
           if git -C tap diff --quiet; then
@@ -100,7 +101,8 @@ jobs:
           git commit -am "neopane $VERSION"
           # A rerun replaces the branch an earlier run left.
           git push --force origin "$branch"
-          if ! gh pr view "$branch" --repo "$TAP" --json state --jq .state | grep -qx OPEN; then
+          pr_state=$(gh pr view "$branch" --repo "$TAP" --json state --jq .state 2>/dev/null || true)
+          if [ "$pr_state" != OPEN ]; then
             gh pr create --repo "$TAP" --head "$branch" --title "neopane $VERSION" --body "$(cat <<EOF
           Bumps neopane to [v$VERSION]($SERVER/$GITHUB_REPOSITORY/releases/tag/v$VERSION).
 

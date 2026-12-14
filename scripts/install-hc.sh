@@ -37,7 +37,7 @@ DIR=${1:-/tmp/hc}
 mkdir -p "$DIR"
 script=$(mktemp)
 trap 'rm -f "$script"' EXIT
-curl -fsSL --retry 3 -o "$script" https://releases.herdr.dev/core/install.sh
+curl -fsSL --retry 3 --connect-timeout 15 -o "$script" https://releases.herdr.dev/core/install.sh
 HC_VERSION=$VERSION HC_INSTALL_DIR=$DIR sh "$script"
 if command -v sha256sum >/dev/null; then
   echo "$SUM  $DIR/herdr-core" | sha256sum -c -

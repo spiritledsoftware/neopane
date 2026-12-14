@@ -1,0 +1,84 @@
+name: Setup CI test tools
+description: Install and cache pinned Neovim, zellij, herdr, hc, and tmux for tests
+
+runs:
+  using: composite
+  steps:
+    # Kept under /tmp (outside $HOME) so scripts/install-hc.sh installs plain
+    # herdr-core on macOS rather than the Herdr Core.app bundle.
+    - name: Cache pinned test tools
+      id: tools-cache
+      uses: actions/cache@v6
+      with:
+        path: /tmp/neopane-ci-tools
+        key: ci-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-nvim.sh', 'scripts/install-zellij.sh', 'scripts/install-herdr.sh', 'scripts/install-hc.sh') }}
+
+    - name: Install pinned test tools
+      if: steps.tools-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        dir=/tmp/neopane-ci-tools
+        rm -rf "$dir"
+        mkdir -p "$dir"
+        logs=$(mktemp -d)
+        trap 'rm -rf "$logs"' EXIT
+
+        scripts/install-nvim.sh   "$dir/nvim"   >"$logs/nvim.log"   2>&1 & p_nvim=$!
+        scripts/install-zellij.sh "$dir/zellij" >"$logs/zellij.log" 2>&1 & p_zellij=$!
+        scripts/install-herdr.sh  "$dir/herdr"  >"$logs/herdr.log"  2>&1 & p_herdr=$!
+        scripts/install-hc.sh     "$dir/hc"     >"$logs/hc.log"     2>&1 & p_hc=$!
+
+        rc=0
+        for item in "nvim:$p_nvim" "zellij:$p_zellij" "herdr:$p_herdr" "hc:$p_hc"; do
+          name=${item%%:*}
+          pid=${item#*:}
+          if ! wait "$pid"; then
+            echo "::error::scripts/install-$name.sh failed"
+            rc=1
+          fi
+          echo "=== $name ==="
+          cat "$logs/$name.log"
+        done
+        if [ "$rc" -ne 0 ]; then
+          rm -rf "$dir"
+          exit "$rc"
+        fi
+
+    - name: Expose pinned test tools on PATH
+      shell: bash
+      run: |
+        set -euo pipefail
+        dir=/tmp/neopane-ci-tools
+        {
+          echo "$dir/nvim/bin"
+          echo "$dir/zellij"
+          echo "$dir/herdr"
+          echo "$dir/hc"
+        } >> "$GITHUB_PATH"
+        export PATH="$dir/nvim/bin:$dir/zellij:$dir/herdr:$dir/hc:$PATH"
+        nvim_v=$(nvim --version)
+        echo "${nvim_v%%$'\n'*}"
+        zellij --version
+        herdr --version
+        hc --version
+
+    - name: Install tmux (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        set -euo pipefail
+        HOMEBREW_NO_AUTO_UPDATE=1 \
+        HOMEBREW_NO_INSTALL_CLEANUP=1 \
+        HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 \
+          brew install tmux
+        tmux -V
+
+    - name: Install tmux (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends tmux
+        tmux -V

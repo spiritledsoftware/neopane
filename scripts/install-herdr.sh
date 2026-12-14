@@ -31,7 +31,7 @@ Linux-aarch64)
 esac
 DIR=${1:-$HOME/herdr}
 mkdir -p "$DIR"
-curl -fsSL --retry 3 -o "$DIR/herdr" \
+curl -fsSL --retry 3 --connect-timeout 15 -o "$DIR/herdr" \
   "https://github.com/herdrdev/herdr/releases/download/$VERSION/$ASSET"
 if command -v sha256sum >/dev/null; then
   echo "$SUM  $DIR/herdr" | sha256sum -c -

@@ -21,7 +21,7 @@ updates:
     groups:
       cargo-minor-and-patch:
         update-types: [minor, patch]
-  # The workflows' actions. The tools CI installs (Neovim, zellij, herdr, hc) are pinned in ci.yml and scripts/install-*.sh,
+  # The workflows' actions. The tools CI installs (Neovim, zellij, herdr, hc) are pinned in scripts/install-*.sh,
   # which Dependabot doesn't read: bump them by hand.
   - package-ecosystem: github-actions
     directory: /

@@ -29,12 +29,17 @@ on:
     paths:
       - .github/workflows/release.yml
       - install.sh
+      - scripts/homebrew-formula.sh
       - Cargo.toml
       - Cargo.lock
       - release-please-config.json
 
 permissions:
   contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -56,6 +61,7 @@ jobs:
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
@@ -63,14 +69,18 @@ jobs:
         with:
           # The tag's commit; a pull request's own (inputs.tag is empty).
           ref: ${{ inputs.tag }}
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
       - name: Install musl
         if: contains(matrix.target, 'musl')
         run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends musl-tools
           echo "CC_${TARGET//-/_}=musl-gcc" >> "$GITHUB_ENV"
         env:
           TARGET: ${{ matrix.target }}
@@ -96,34 +106,85 @@ jobs:
       - name: Install with install.sh, and run it
         run: |
           NEOPANE_BASE_URL="file://$PWD/dist" NEOPANE_INSTALL_DIR="$RUNNER_TEMP/bin" bash install.sh
-          "$RUNNER_TEMP/bin/neopane" --version
+          installed=$("$RUNNER_TEMP/bin/neopane" --version)
+          echo "$installed"
           "$RUNNER_TEMP/bin/npane" --help >/dev/null
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
-          "$RUNNER_TEMP/bin/neopane" --version | grep -q "^neopane $version "
+          case "$installed" in
+            "neopane $version "*) ;;
+            *)
+              echo "::error::expected neopane $version, got: $installed"
+              exit 1
+              ;;
+          esac
       - name: Linked statically
         if: contains(matrix.target, 'musl')
         run: |
-          file "target/${{ matrix.target }}/release/neopane"
-          file "target/${{ matrix.target }}/release/neopane" | grep -q 'static'
+          info=$(file "target/${{ matrix.target }}/release/neopane")
+          echo "$info"
+          grep -q 'static' <<< "$info"
       - uses: actions/upload-artifact@v7
         with:
           name: neopane-${{ matrix.target }}
           path: dist/
+          retention-days: 1
           if-no-files-found: error
 
-  release:
-    if: inputs.tag != ''
-    needs: build
+  package:
+    name: cargo package
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    timeout-minutes: 15
     steps:
-      # install.sh from the tag, as the archives are
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag }}
           persist-credentials: false
-          sparse-checkout: install.sh
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo package --locked
+
+  verify-formula:
+    name: Verify Homebrew formula
+    if: inputs.tag == ''
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            Cargo.toml
+            scripts/homebrew-formula.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: neopane-*
+          path: dist
+          merge-multiple: true
+      - name: Render and syntax-check formula
+        run: |
+          (cd dist && cat neopane-*.tar.gz.sha256 > SHA256SUMS)
+          version=$(sed -n 's/^version = "\([^"]*\)"/\1/p; T; q' Cargo.toml)
+          scripts/homebrew-formula.sh "$version" dist/SHA256SUMS > "$RUNNER_TEMP/neopane.rb"
+          ruby -c "$RUNNER_TEMP/neopane.rb"
+
+  release:
+    if: inputs.tag != ''
+    needs: [build, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      # install.sh and homebrew-formula.sh from the tag, as the archives are
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+          sparse-checkout: |
+            install.sh
+            scripts/homebrew-formula.sh
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
@@ -136,6 +197,10 @@ jobs:
         run: |
           cp install.sh dist/
           (cd dist && cat neopane-*.tar.gz.sha256 > SHA256SUMS)
+          if [ -x scripts/homebrew-formula.sh ]; then
+            scripts/homebrew-formula.sh "${TAG#v}" dist/SHA256SUMS > "$RUNNER_TEMP/neopane.rb"
+            ruby -c "$RUNNER_TEMP/neopane.rb"
+          fi
           gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
           gh release edit "$TAG" --draft=false --latest --title "neopane $TAG" --repo "$GITHUB_REPOSITORY"
         env:
@@ -158,11 +223,14 @@ jobs:
     if: inputs.tag != ''
     needs: release
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag }}
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - name: Publish to crates.io
         run: |
           if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
@@ -171,7 +239,7 @@ jobs:
           fi
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
           # A rerun after the crate went up has nothing left to do
-          if curl -fsS -A "neopane release ($GITHUB_REPOSITORY)" "https://crates.io/api/v1/crates/neopane/$version" >/dev/null 2>&1; then
+          if curl -fsS --retry 3 --connect-timeout 15 -A "neopane release ($GITHUB_REPOSITORY)" "https://crates.io/api/v1/crates/neopane/$version" >/dev/null 2>&1; then
             echo "neopane $version is already on crates.io"
             exit 0
           fi
