@@ -114,12 +114,12 @@ jobs:
         run: |
           run_target() {
             if [ "$TARGET" = "x86_64-apple-darwin" ] && [ "$(uname -m)" = "arm64" ]; then
-              arch -x86_64 "$@"
+              PATH="/usr/bin:/bin:$PATH" arch -x86_64 "$@"
             else
               "$@"
             fi
           }
-          NEOPANE_BASE_URL="file://$PWD/dist" NEOPANE_INSTALL_DIR="$RUNNER_TEMP/bin" run_target bash install.sh
+          NEOPANE_BASE_URL="file://$PWD/dist" NEOPANE_INSTALL_DIR="$RUNNER_TEMP/bin" run_target /bin/bash install.sh
           installed=$(run_target "$RUNNER_TEMP/bin/neopane" --version)
           echo "$installed"
           run_target "$RUNNER_TEMP/bin/npane" --help >/dev/null
