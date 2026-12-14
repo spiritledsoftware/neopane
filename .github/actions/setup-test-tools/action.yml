@@ -68,9 +68,10 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        unset HOMEBREW_NO_AUTO_UPDATE HOMEBREW_NO_INSTALL_FROM_API
+        unset HOMEBREW_NO_INSTALL_FROM_API
+        export HOMEBREW_NO_AUTO_UPDATE=1
+        export HOMEBREW_FORCE_API_AUTO_UPDATE=1
         export HOMEBREW_API_AUTO_UPDATE_SECS=1
-        export HOMEBREW_AUTO_UPDATE_SECS=86400
         export HOMEBREW_NO_INSTALL_CLEANUP=1
         if brew list --formula tmux >/dev/null 2>&1; then
           brew upgrade tmux
