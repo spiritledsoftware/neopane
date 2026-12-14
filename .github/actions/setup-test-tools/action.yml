@@ -68,32 +68,24 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        unset HOMEBREW_NO_INSTALL_FROM_API
-        export HOMEBREW_NO_AUTO_UPDATE=1
-        export HOMEBREW_FORCE_API_AUTO_UPDATE=1
-        export HOMEBREW_API_AUTO_UPDATE_SECS=1
+        unset HOMEBREW_NO_AUTO_UPDATE HOMEBREW_NO_INSTALL_FROM_API
         export HOMEBREW_NO_INSTALL_CLEANUP=1
-        # Blacksmith's macOS image can carry preinstalled or stale linked keg
-        # records (e.g. ca-certificates) that collide when Homebrew pours
-        # refreshed bottles; unlink tmux's deps before installing and re-link
-        # any that brew install left untouched.
-        linked="$(brew --prefix)/var/homebrew/linked"
-        deps=$(brew deps --formula tmux)
-        for dep in $deps; do
-          if [ -L "$linked/$dep" ] || [ -e "$linked/$dep" ]; then
-            brew unlink --quiet "$dep" || rm -f "$linked/$dep"
-          fi
-        done
+        # Blacksmith's macOS image can ship an older Homebrew binary whose
+        # install-step runner cannot parse current JSON API bottles (e.g.
+        # tmux 3.8a), alongside untrusted third-party taps we don't use.
+        # Drop third-party taps so `brew update` only updates Homebrew itself.
+        while IFS= read -r tap; do
+          case "$tap" in
+            "" | homebrew/*) ;;
+            *) brew untap "$tap" || true ;;
+          esac
+        done < <(brew tap)
+        brew update
         if brew list --formula tmux >/dev/null 2>&1; then
           brew upgrade tmux
         else
           brew install tmux
         fi
-        for dep in $deps; do
-          if [ ! -e "$linked/$dep" ] && brew list --formula "$dep" >/dev/null 2>&1; then
-            brew link --formula --quiet "$dep" || true
-          fi
-        done
         tmux -V
 
     - name: Install tmux (Linux)
