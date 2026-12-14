@@ -77,7 +77,7 @@ runs:
         while IFS= read -r tap; do
           case "$tap" in
             "" | homebrew/*) ;;
-            *) brew untap "$tap" || true ;;
+            *) brew untap --force "$tap" || true ;;
           esac
         done < <(brew tap)
         brew update
