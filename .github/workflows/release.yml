@@ -51,9 +51,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: blacksmith-6vcpu-macos-15
             target: aarch64-apple-darwin
-          - runner: macos-15-intel
+          - runner: blacksmith-6vcpu-macos-15
             target: x86_64-apple-darwin
           # musl, linked statically, for any Linux whatever its glibc
           - runner: ubuntu-24.04
@@ -103,12 +103,26 @@ jobs:
           tar -czf "dist/$archive" -C stage neopane LICENSE README.md
           (cd dist && shasum -a 256 "$archive" > "$archive.sha256")
           cat "dist/$archive.sha256"
+      - name: Ensure Rosetta 2 for x86_64 smoke
+        if: matrix.target == 'x86_64-apple-darwin'
+        run: |
+          if [ "$(uname -m)" = "arm64" ] && ! arch -x86_64 /usr/bin/true >/dev/null 2>&1; then
+            softwareupdate --install-rosetta --agree-to-license
+            arch -x86_64 /usr/bin/true
+          fi
       - name: Install with install.sh, and run it
         run: |
-          NEOPANE_BASE_URL="file://$PWD/dist" NEOPANE_INSTALL_DIR="$RUNNER_TEMP/bin" bash install.sh
-          installed=$("$RUNNER_TEMP/bin/neopane" --version)
+          run_target() {
+            if [ "$TARGET" = "x86_64-apple-darwin" ] && [ "$(uname -m)" = "arm64" ]; then
+              arch -x86_64 "$@"
+            else
+              "$@"
+            fi
+          }
+          NEOPANE_BASE_URL="file://$PWD/dist" NEOPANE_INSTALL_DIR="$RUNNER_TEMP/bin" run_target bash install.sh
+          installed=$(run_target "$RUNNER_TEMP/bin/neopane" --version)
           echo "$installed"
-          "$RUNNER_TEMP/bin/npane" --help >/dev/null
+          run_target "$RUNNER_TEMP/bin/npane" --help >/dev/null
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
           case "$installed" in
             "neopane $version "*) ;;
@@ -117,6 +131,8 @@ jobs:
               exit 1
               ;;
           esac
+        env:
+          TARGET: ${{ matrix.target }}
       - name: Linked statically
         if: contains(matrix.target, 'musl')
         run: |

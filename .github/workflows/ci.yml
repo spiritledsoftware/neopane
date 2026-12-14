@@ -24,7 +24,7 @@ jobs:
       matrix:
         include:
           - label: stable
-            runner: macos-latest
+            runner: blacksmith-6vcpu-macos-latest
           - label: Linux
             runner: ubuntu-latest
     runs-on: ${{ matrix.runner }}
