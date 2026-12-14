@@ -18,8 +18,16 @@ env:
 
 jobs:
   test:
-    name: fmt, clippy, test (stable)
-    runs-on: macos-latest
+    name: fmt, clippy, test (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: stable
+            runner: macos-latest
+          - label: Linux
+            runner: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -29,34 +37,13 @@ jobs:
         with:
           components: rustfmt, clippy
       - run: cargo fmt --check
-      - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
-      - uses: ./.github/actions/setup-test-tools
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo nextest run --profile ci --locked --no-fail-fast
-      - run: cargo test --doc --locked
-
-  linux:
-    name: fmt, clippy, test (Linux)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - run: cargo fmt --check
       - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: nextest
       - uses: ./.github/actions/setup-test-tools
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo nextest run --profile ci --locked --no-fail-fast
+      - run: cargo nextest run --profile ci --locked
       - run: cargo test --doc --locked
 
   # On Linux: the toolchain is what it checks, and macOS runners can be
@@ -82,10 +69,10 @@ jobs:
               exit 1
               ;;
           esac
-      - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
+      - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/setup-test-tools
-      - run: cargo nextest run --profile ci --locked --no-fail-fast
+      - run: cargo nextest run --profile ci --locked
       - run: cargo test --doc --locked

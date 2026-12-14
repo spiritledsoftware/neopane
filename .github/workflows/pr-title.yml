@@ -2,7 +2,8 @@ name: PR title
 
 # Pull requests are squashed, and the PR title becomes the commit subject on main, which release-please reads for the
 # next version and the changelog. So the title must be a Conventional Commit: `feat: ...`, `fix(tmux): ...`.
-# Standard pull_request works on fork PRs too with a read-only GITHUB_TOKEN; it checks out nothing and needs no secrets.
+# Standard pull_request avoids pull_request_target (blocked by default on public repos); it checks out nothing and needs
+# only pull-requests: read. First-time fork PRs follow the repository's contributor approval policy.
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize]

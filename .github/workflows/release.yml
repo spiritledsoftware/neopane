@@ -197,7 +197,7 @@ jobs:
         run: |
           cp install.sh dist/
           (cd dist && cat neopane-*.tar.gz.sha256 > SHA256SUMS)
-          if [ -x scripts/homebrew-formula.sh ]; then
+          if [ -f scripts/homebrew-formula.sh ]; then
             scripts/homebrew-formula.sh "${TAG#v}" dist/SHA256SUMS > "$RUNNER_TEMP/neopane.rb"
             ruby -c "$RUNNER_TEMP/neopane.rb"
           fi
