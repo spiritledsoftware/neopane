@@ -21,10 +21,10 @@ base64 = "0.23"
 indexmap = "2"
 # The config child's Lua: PUC Lua 5.1.5, built from source (ADR 0007)
 mlua = { version = "0.12", features = ["lua51", "vendored"] }
-# Ghostty's terminal emulator, for the golden tests only. Its build needs Zig
-# 0.17 and the Ghostty source at the commit scripts/golden.sh pins: run them
-# with that script, which fetches it and sets GHOSTTY_SOURCE_DIR.
-ghostty-vt = { version = "=0.8.0", optional = true, default-features = false }
+# Ghostty's terminal emulator, for the golden tests only. Links the official
+# libghostty-vt release (prebuilt on macOS; built from its source tarball with
+# Zig 0.17 on Linux). Run them with scripts/golden.sh.
+ghostty-vt = { version = "=0.9.0", optional = true, default-features = false }
 
 [features]
 golden = ["dep:ghostty-vt"]

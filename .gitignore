@@ -1,4 +1,4 @@
-# build output, and the Ghostty source scripts/golden.sh fetches
+# build output
 /target/
 
 # editors and macOS

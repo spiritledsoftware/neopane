@@ -1,21 +1,11 @@
 #!/bin/sh
 # Runs the golden tests: the renderer's output through Ghostty's emulator.
-# Fetches Ghostty, pinned to one commit, into target/ghostty-<sha>/ once.
-# Building it needs Zig 0.17, on PATH or in $ZIG. Extra arguments go to
+# Links the official libghostty-vt release pinned by ghostty-vt (prebuilt on
+# macOS; built from source with Zig 0.17 on Linux). Extra arguments go to
 # `cargo test`.
-set -e
-SHA=bf14ea1fbda2d069112003b80ec3b9186b7688f6
+set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DIR="$ROOT/target/ghostty-$(printf %s "$SHA" | cut -c1-8)"
-if [ ! -f "$DIR/build.zig" ]; then
-    mkdir -p "$DIR"
-    curl -fsSL "https://github.com/ghostty-org/ghostty/archive/$SHA.tar.gz" |
-        tar xz -C "$DIR" --strip-components=1 || {
-        rm -rf "$DIR"
-        exit 1
-    }
-fi
 cd "$ROOT"
-# Zig gets 400s through the proxy when its package cache is cold
+# ghostty-vt-sys downloads (and Zig when GHOSTTY_SOURCE_DIR is set) can get 400s through a proxy
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy
-GHOSTTY_SOURCE_DIR="$DIR" exec cargo test --features golden "$@"
+exec cargo test --features golden "$@"

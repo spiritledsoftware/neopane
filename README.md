@@ -1107,7 +1107,7 @@ the recipes):
 just build
 just run some/file.txt   # target/debug/neopane, with Neovim arguments
 just test
-just golden   # also the golden tests; downloads and builds Ghostty once
+just golden   # also the golden tests (Ghostty's libghostty-vt)
 just fmt
 just lint
 ```
@@ -1122,9 +1122,10 @@ scripts/golden.sh --test golden
 
 Tests that need Neovim skip when `nvim` isn't installed. The golden tests
 check every frame neopane draws against
-[Ghostty](https://github.com/ghostty-org/ghostty)'s terminal emulator,
-pinned to one commit; they need Zig 0.17, and are behind the `golden`
-feature, so a plain build never builds Ghostty.
+[Ghostty](https://github.com/ghostty-org/ghostty)'s terminal emulator
+(`libghostty-vt`, prebuilt on macOS and built from source with Zig 0.17 on
+Linux), and are behind the `golden` feature, so a plain build never fetches or
+builds Ghostty.
 [docs/latency.md](docs/latency.md) is how to check a change for latency.
 
 The demo videos are scripted: `scripts/demo/record.sh tmux-core` records
