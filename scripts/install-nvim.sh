@@ -5,23 +5,23 @@
 #
 #   scripts/install-nvim.sh [DIR]
 set -eu
-VERSION=v0.12.6
+VERSION=v0.13.0
 case "$(uname -s)-$(uname -m)" in
 Darwin-arm64)
   ASSET=nvim-macos-arm64.tar.gz
-  SUM=1dbd148222b051ba6c307c4d17a318ed083df018a4f6a5a0ce46955ffc9ab87b
+  SUM=e7370c530d093f0e3091fb49a0251f541bfa2dcadc09f39acc78521e0f011c47
   ;;
 Darwin-x86_64)
   ASSET=nvim-macos-x86_64.tar.gz
-  SUM=481424f1dbc85f637d57e47d27d042aa9c883e5a4fe9ee64fc4ee9573b221998
+  SUM=3762e9267659514fd361f3bed754be47ac28b416c4fa83098c88ff2a286eee79
   ;;
 Linux-x86_64)
   ASSET=nvim-linux-x86_64.tar.gz
-  SUM=474430d53e6264f6d6dd18db42d6dc9df3a1b56ca9e88a325bbf860e1a811d87
+  SUM=c5729f72f4e1928b5a986237f6b9e0751471724734389c3d6110dab857a805a0
   ;;
 Linux-aarch64)
   ASSET=nvim-linux-arm64.tar.gz
-  SUM=8f1f64a0bdb97247034038c3823c6cbad5bdf9ecd5751b85494b71c3ee04c815
+  SUM=2b7008f7f7dbf794b5d9e9a21422d629b4e46df98954b67eca1e0700c21f98b8
   ;;
 *)
   echo "no pinned nvim for $(uname -sm)" >&2

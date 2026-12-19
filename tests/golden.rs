@@ -677,7 +677,10 @@ impl Multi {
                                 | Note::Terminals(_)
                                 | Note::Opened(_)
                                 | Note::Done { .. }
-                                | Note::Statuslines => {}
+                                | Note::Statuslines
+                                | Note::ProgramStatus { .. }
+                                | Note::ProgramStatusEnd { .. }
+                                | Note::ProgramStatusWindows(_) => {}
                             }
                         }
                     }

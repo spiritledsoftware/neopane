@@ -16,7 +16,7 @@ updates:
       prefix: chore
       include: scope
     ignore:
-      # Pinned exactly, with the Ghostty commit scripts/golden.sh fetches: they move together, by hand.
+      # Pinned exactly for the local-only `golden` feature (CI does not run it): bump by hand with scripts/golden.sh.
       - dependency-name: ghostty-vt
     groups:
       cargo-minor-and-patch:
