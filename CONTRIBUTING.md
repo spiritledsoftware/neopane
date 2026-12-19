@@ -25,13 +25,14 @@ You need:
 - macOS or Linux
 
 Optional, for the tests of each pane provider (they skip without it): tmux, zellij, herdr, and `hc` for the Herdr app
-(`scripts/install-*.sh` install the versions CI uses). The golden tests need Zig 0.17.
+(`scripts/install-*.sh` install the versions CI uses). The golden tests use `libghostty-vt` (prebuilt on macOS; built
+with Zig 0.17 on Linux).
 
 ```sh
 just build
 just run some/file.txt   # target/debug/neopane, with Neovim arguments
 just test                # all the tests
-just golden              # also the golden tests; downloads and builds Ghostty once
+just golden              # also the golden tests (Ghostty's libghostty-vt)
 just fmt
 just lint
 ```

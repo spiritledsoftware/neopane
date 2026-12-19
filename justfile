@@ -24,7 +24,7 @@ test:
 test-herdr-app:
     cargo test --no-fail-fast --test herdr_app -- --ignored --test-threads=1
 
-# Run the tests and the golden tests (downloads and builds Ghostty once; needs Zig 0.17)
+# Run the tests and the golden tests (prebuilt libghostty-vt on macOS; needs Zig 0.17 on Linux)
 golden:
     cargo test --no-fail-fast
     scripts/golden.sh --test golden
