@@ -893,6 +893,70 @@ mod tests {
 
     const CLEAN: [&str; 4] = ["nvim", "--clean", "--embed", "-n"];
 
+    /// The notes but the layouts, which every tab page tells as its windows
+    /// change and which would drown the rest.
+    fn notes_but_layouts(notes: &[Note]) -> impl DoubleEndedIterator<Item = &Note> + '_ {
+        notes.iter().filter(|n| !matches!(n, Note::Layout(_)))
+    }
+
+    /// A note as a timed-out `until` prints it: byte strings read as text
+    /// rather than number arrays, and no note runs past 240 characters, so
+    /// one large note cannot bury the rest of the dump.
+    fn timeout_note(note: &Note) -> String {
+        let text = match note {
+            Note::Cwd(path) => format!("Cwd({:?})", String::from_utf8_lossy(path)),
+            Note::Unsaved { files, ask } => format!(
+                "Unsaved {{ files: {:?}, ask: {ask} }}",
+                files
+                    .iter()
+                    .map(|f| String::from_utf8_lossy(f))
+                    .collect::<Vec<_>>()
+            ),
+            Note::Terminals(ptys) => format!(
+                "Terminals({:?})",
+                ptys.iter()
+                    .map(|p| String::from_utf8_lossy(p))
+                    .collect::<Vec<_>>()
+            ),
+            Note::ProgramStatus { buf, body } => format!(
+                "ProgramStatus {{ buf: {buf}, body: {:?} }}",
+                String::from_utf8_lossy(body)
+            ),
+            _ => format!("{note:?}"),
+        };
+        if text.chars().count() > 240 {
+            format!("{}...", text.chars().take(237).collect::<String>())
+        } else {
+            text
+        }
+    }
+
+    /// What a timed-out `until` prints before it panics: the last dozen
+    /// notes but the layouts, and grid 1's rows, trailing blanks trimmed.
+    /// `(no non-layout notes)` and `(no grid 1)` when there is nothing to
+    /// show yet, as can happen early in boot.
+    fn timeout_dump(notes: &[Note], grid: Option<&Grid>) -> String {
+        let mut notes: Vec<&Note> = notes_but_layouts(notes).rev().take(12).collect();
+        notes.reverse();
+        let mut dump = String::from("last 12 notes but layouts:\n");
+        if notes.is_empty() {
+            dump.push_str("  (no non-layout notes)\n");
+        }
+        for note in notes {
+            dump.push_str(&format!("  {}\n", timeout_note(note)));
+        }
+        dump.push_str("grid 1:\n");
+        match grid {
+            Some(grid) if grid.height > 0 => {
+                for r in 0..grid.height {
+                    dump.push_str(&format!("  |{}|\n", grid.row_text(r).trim_end_matches(' ')));
+                }
+            }
+            _ => dump.push_str("  (no grid 1)\n"),
+        }
+        dump
+    }
+
     /// A Neovim running windows.lua, and what it has said.
     struct Harness {
         nvim: Nvim,
@@ -997,7 +1061,7 @@ mod tests {
                 }];
                 // SAFETY: `fds` is one valid pollfd.
                 if unsafe { libc::poll(fds.as_mut_ptr(), 1, 3000) } <= 0 {
-                    panic!("TestTimedOut");
+                    self.timeout("3s poll");
                 }
                 if !self.nvim.read().unwrap() {
                     return false;
@@ -1039,6 +1103,17 @@ mod tests {
                     }
                 }
             }
+            self.timeout("200-read cap");
+        }
+
+        /// `until` gave up: print which wait it was, what Neovim last said
+        /// and showed, then panic as before, so a blind timeout names its
+        /// own cause.
+        fn timeout(&self, wait: &str) -> ! {
+            eprint!(
+                "until gave up ({wait}):\n{}",
+                timeout_dump(&self.notes, self.grids.get(1))
+            );
             panic!("TestTimedOut");
         }
 
@@ -1192,13 +1267,9 @@ mod tests {
             assert!(self.until(|x| x.notes[from..].contains(&Note::Current(4242))));
         }
 
-        /// The notes since the last clear but the layouts, which every tab
-        /// page tells as its windows change.
+        /// The notes since the last clear but the layouts.
         fn notes_but_layouts(&self) -> Vec<&Note> {
-            self.notes
-                .iter()
-                .filter(|n| !matches!(n, Note::Layout(_)))
-                .collect()
+            notes_but_layouts(&self.notes).collect()
         }
 
         /// `want` is what the notes since the last clear say, but the
