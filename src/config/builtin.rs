@@ -20,15 +20,18 @@ pub enum BuiltinTable {
     Zellij,
     /// The Herdr app's, of its own (ADR 0019): not herdr's.
     HerdrApp,
+    /// Tern's, speaking its daemon socket for one Tern window (ADR 0022).
+    Tern,
 }
 
 impl BuiltinTable {
     /// In proving order: the built-in default proves them in this order.
-    pub const ALL: [BuiltinTable; 4] = [
+    pub const ALL: [BuiltinTable; 5] = [
         BuiltinTable::Tmux,
         BuiltinTable::Herdr,
         BuiltinTable::Zellij,
         BuiltinTable::HerdrApp,
+        BuiltinTable::Tern,
     ];
 
     pub fn from_name(name: &[u8]) -> Option<BuiltinTable> {
@@ -45,6 +48,7 @@ impl BuiltinTable {
             BuiltinTable::Herdr => "herdr",
             BuiltinTable::Zellij => "zellij",
             BuiltinTable::HerdrApp => "herdr-app",
+            BuiltinTable::Tern => "tern",
         }
     }
 
@@ -105,14 +109,27 @@ impl BuiltinTable {
                 Capability::FocusDirection,
                 Capability::Resize,
             ],
+            BuiltinTable::Tern => &[
+                Capability::Find,
+                Capability::Close,
+                Capability::OpenBeside,
+                Capability::OpenTabPage,
+                Capability::PlaceBeside,
+                Capability::Resize,
+                Capability::Focus,
+                Capability::FocusDirection,
+                Capability::ReportLayout,
+                Capability::Events,
+            ],
         }
     }
 
     /// Its context variables and find variables: none of tmux's, as `TMUX`
     /// leaks into terminals tmux doesn't run, so its `find` proves a pane
     /// by its tty alone; herdr's server, by its socket, zellij's session,
-    /// and the Herdr app's hc core, by its socket, with the app's home; and
-    /// the pane or terminal each one's `find` checks.
+    /// the Herdr app's hc core, by its socket, with the app's home, and
+    /// Tern's daemon socket with its Tern window key; and the pane or
+    /// terminal each one's `find` checks.
     pub fn vars(self) -> (&'static [&'static str], &'static [&'static str]) {
         match self {
             BuiltinTable::Tmux => (&[], &[]),
@@ -125,6 +142,7 @@ impl BuiltinTable {
                 &["HC_TERMINAL_SOCKET", "HERDR_APP_HOME"],
                 &["HC_TERMINAL_ID"],
             ),
+            BuiltinTable::Tern => (&["TERN_PANE_SOCKET", "TERN_WINDOW_KEY"], &["TERN_PANE"]),
         }
     }
 

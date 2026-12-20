@@ -5,7 +5,7 @@
 //! checked by the daemon (`by_config`). With no file, the built-in
 //! `<name>.default` chooses, run in the daemon itself (`config::default_of`):
 //! the one built-in the attach's environment names, tmux's, herdr's,
-//! zellij's or the Herdr app's table or Rex, else none; naming several, the
+//! zellij's, the Herdr app's or Tern's table or Rex, else none; naming several, the
 //! multiplexers' `inside` proofs decide, run on a thread of their own
 //! (`DefaultRun`). The hint `none` skips both.
 //!
@@ -147,8 +147,9 @@ pub(crate) fn by_proofs(
         Choice::None if defaulted.named.is_empty() => Chosen::None {
             why: "none of tmux's variables (TERM_PROGRAM=tmux, TMUX), herdr's \
                   (TERM_PROGRAM=herdr, HERDR_SOCKET_PATH), zellij's (ZELLIJ, ZELLIJ_PANE_ID), \
-                  the Herdr app's (HC_TERMINAL_ID, HC_TERMINAL_SOCKET) or Rex's (REX_SERVER \
-                  and REX_BLOCK or REX_SESSION) are set"
+                  the Herdr app's (HC_TERMINAL_ID, HC_TERMINAL_SOCKET), Tern's \
+                  (TERM_PROGRAM=tern, TERN_PANE, TERN_PANE_SOCKET, TERN_WINDOW_KEY) or Rex's \
+                  (REX_SERVER and REX_BLOCK or REX_SESSION) are set"
                 .into(),
         },
         Choice::None => Chosen::None {

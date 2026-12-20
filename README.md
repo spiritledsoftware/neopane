@@ -68,8 +68,8 @@ registers and duplicate `rust-analyzer` instances), `neopane` lets your
 multiplexer lay out code, shells, and coding agents together while one Neovim
 daemon handles every buffer, register, undo tree, and language server.
 
-With a pane provider (tmux, zellij, Rex, herdr, the Herdr app, or your own
-Lua config), each of Neovim's windows gets a real terminal pane of its own.
+With a pane provider (tmux, zellij, Rex, herdr, the Herdr app, Tern, or your
+own Lua config), each of Neovim's windows gets a real terminal pane of its own.
 `:split` and `:vsplit` open a pane where Neovim would put the window, and
 closing that pane closes its window. Focusable float groups, such as pickers,
 open in floating panes where the multiplexer has them (tmux 3.7+, zellij,
@@ -123,6 +123,7 @@ You need:
 | [Rex](#rex) | Current | Yes | Floating panes | Floating panes | Yes |
 | [herdr](#herdr) | 0.9.5 | Yes | Drawn in pane | herdr tabs | Yes |
 | [Herdr app](#herdr-app) | Current (`hc` + `herdr-app`) | Yes | Drawn in pane | Herdr app tabs | `<C-w>` to app |
+| [Tern](#tern) | 1.0.0 (protocol 87+) | Yes | Drawn in pane | Tern tabs | Yes |
 | [Your own](#your-own) | `~/.config/neopane/init.lua` | Custom | Custom | Custom | Custom |
 | [None](#none-needed) | Any terminal | In-pane | In-pane | In-pane | N/A |
 
@@ -397,7 +398,7 @@ and focuses them: a terminal provider, a layout provider, or both. A daemon
 has at most one at a time, chosen by a self-attach, as `neopane` and
 `neopane attach` are: by your config, or without one, tmux in a tmux pane,
 herdr in a herdr pane, zellij in a zellij pane, the Herdr app in a Herdr app
-pane, Rex in a Rex block and none elsewhere.
+pane, Tern in a Tern pane, Rex in a Rex block and none elsewhere.
 
 The daemon keeps its pane provider while a terminal in its reach is attached
 or on its way, and drops it otherwise, as when the last of them closes; one
@@ -559,6 +560,24 @@ unzoomed. Sizes are set as the app's weights, in the first tab page.
 `neopane.builtin.herdr_app()` returns for your config to change
 ([docs/config.md](docs/config.md#herdr-app)).
 
+### Tern
+
+[Tern](https://stencil.so/tern)'s pane provider is built in too, speaking the
+Tern daemon's socket (`TERN_PANE_SOCKET`) directly for one Tern window
+(`TERN_WINDOW_KEY`), with no `tern` CLI needed
+([ADR 0022](docs/adr/0022-terns-pane-provider-speaks-its-daemons-socket-for-one-tern-window.md)).
+An attach chooses it when `TERM_PROGRAM` is `tern`, `TERN_PANE` and
+`TERN_PANE_SOCKET` are set, and `TERN_WINDOW_KEY` is present (empty string for
+the first Tern window). It needs Tern 1.0.0 (protocol level 87) or newer. Each
+window gets a Tern pane of its own split beside the one it came from, running
+the attach directly with no shell, and each tab page after the first gets a
+Tern tab in the same Tern space. Tern panes move and resize as Neovim lays its
+windows out, zoomed Tern tabs report hidden panes separately, and focus follows
+Neovim both ways through Tern daemon event subscriptions. Float groups are
+drawn in window panes rather than corner-snapped Tern PiPs. `neopane provider
+show tern` prints its table, which `neopane.builtin.tern()` returns for your
+config to change ([docs/config.md](docs/config.md#tern)).
+
 ### Your own
 
 Your own Lua file, `~/.config/neopane/init.lua`, chooses the pane provider
@@ -580,7 +599,7 @@ command.
   guess), 1 for an error or a `find` refusing the config's choice, 2 for a
   usage error.
 - `neopane provider show [NAME]` prints a built-in pane provider (`tmux`,
-  `zellij`, `herdr`, or `herdr-app`) as Lua, to copy and change
+  `zellij`, `herdr`, `herdr-app`, or `tern`) as Lua, to copy and change
   ([docs/config.md](docs/config.md#built-in-pane-providers)). `rex` is built
   into the daemon directly and has no Lua table.
 - `neopane provider types [--config FILE]` writes Lua types for editing your

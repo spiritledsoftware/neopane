@@ -24,8 +24,8 @@ You need:
 - Neovim 0.12 or later: without `nvim`, the tests that need it skip, so a pass proves less
 - macOS or Linux
 
-Optional, for the tests of each pane provider (they skip without it): tmux, zellij, herdr, and `hc` for the Herdr app
-(`scripts/install-*.sh` install the versions CI uses). The golden tests use `libghostty-vt` (prebuilt on macOS; built
+Optional, for the tests of each pane provider (they skip without it): tmux, zellij, herdr, `hc` for the Herdr app, and
+`tern` for Tern (`scripts/install-*.sh` install the versions CI uses). The golden tests use `libghostty-vt` (prebuilt on macOS; built
 with Zig 0.17 on Linux).
 
 ```sh

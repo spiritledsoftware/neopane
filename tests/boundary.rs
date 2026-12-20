@@ -2,7 +2,7 @@
 //! provider: nothing in `src/daemon/`, `src/screen/`, `src/nvim/` or
 //! `src/term/`, tests included, may name `crate::rex`, a provider's module
 //! under `crate::providers` (Rex's, tmux's, zellij's, herdr's, the Herdr
-//! app's), or any module of `providers` not known to name none, however it
+//! app's, Tern's), or any module of `providers` not known to name none, however it
 //! gets there: through `super`, through an alias of `providers`, or through
 //! any module path with a provider's name in it. The core reaches a pane
 //! provider only through `crate::providers`' neutral modules, such as
@@ -132,7 +132,7 @@ fn paths_from(toks: &[String], prefix: &mut Vec<String>, out: &mut Vec<Vec<Strin
 
 /// The pane providers built in, or to come: each a module of its own, under
 /// `providers`, whatever comes between.
-const PROVIDERS: &[&str] = &["rex", "tmux", "zellij", "herdr", "herdr_app"];
+const PROVIDERS: &[&str] = &["rex", "tmux", "zellij", "herdr", "herdr_app", "tern"];
 
 /// The modules of `providers` that name no pane provider: the core may name
 /// these, and only these.

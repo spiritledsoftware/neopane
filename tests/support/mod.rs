@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 use neopane::name::NAME;
 
 /// Every variable a built-in pane provider's choosing reads, Rex's, tmux's,
-/// herdr's, zellij's and the Herdr app's: a test's neopane, or a
+/// herdr's, zellij's, the Herdr app's and Tern's: a test's neopane, or a
 /// multiplexer whose panes run one, must not inherit them from the
 /// developer's own terminal, or it reaches their own pane provider.
 pub const PROVIDER_VARS: &[&str] = &[
@@ -31,6 +31,14 @@ pub const PROVIDER_VARS: &[&str] = &[
     "HC_TERMINAL_ID",
     "HC_TERMINAL_SOCKET",
     "HERDR_APP_HOME",
+    "TERN_PANE",
+    "TERN_PANE_SOCKET",
+    "TERN_WINDOW_KEY",
+    "TERN_DAEMON_SOCKET",
+    "TERN_WINDOW_SOCKET",
+    "TERN_WINDOW_PANE",
+    "TERN_IDENTITY",
+    "TERN_CONFIG_DIR",
 ];
 
 /// `cmd` without any of [`PROVIDER_VARS`].

@@ -96,10 +96,12 @@ impl Defaulted {
 /// `herdr` and `HERDR_SOCKET_PATH` is set and not empty, zellij when
 /// `ZELLIJ` is set and `ZELLIJ_PANE_ID` set and not empty, the Herdr app
 /// when `HC_TERMINAL_ID` and `HC_TERMINAL_SOCKET` are set and not empty
-/// (never by `TERM_PROGRAM`, which its terminals set to `ghostty`), Rex when
-/// `REX_SERVER` and either `REX_BLOCK` or `REX_SESSION` are set, even if
-/// empty. A multiplexer's panes inherit whatever started its server, so
-/// several may be named.
+/// (never by `TERM_PROGRAM`, which its terminals set to `ghostty`), Tern
+/// when `TERM_PROGRAM` is `tern`, `TERN_PANE` and `TERN_PANE_SOCKET` are
+/// set and not empty, and `TERN_WINDOW_KEY` is set (empty string allowed
+/// for the first Tern window), Rex when `REX_SERVER` and either
+/// `REX_BLOCK` or `REX_SESSION` are set, even if empty. A multiplexer's
+/// panes inherit whatever started its server, so several may be named.
 pub fn named(var: impl Fn(&str) -> Option<Vec<u8>>) -> Vec<DefaultName> {
     let mut named = Vec::new();
     if var("TERM_PROGRAM").as_deref() == Some(b"tmux") && var("TMUX").is_some_and(|t| !t.is_empty())
@@ -117,6 +119,13 @@ pub fn named(var: impl Fn(&str) -> Option<Vec<u8>>) -> Vec<DefaultName> {
     let set = |name: &str| var(name).is_some_and(|v| !v.is_empty());
     if set("HC_TERMINAL_ID") && set("HC_TERMINAL_SOCKET") {
         named.push(DefaultName::Table(BuiltinTable::HerdrApp));
+    }
+    if var("TERM_PROGRAM").as_deref() == Some(b"tern")
+        && set("TERN_PANE")
+        && set("TERN_PANE_SOCKET")
+        && var("TERN_WINDOW_KEY").is_some()
+    {
+        named.push(DefaultName::Table(BuiltinTable::Tern));
     }
     if var("REX_SERVER").is_some() && (var("REX_BLOCK").is_some() || var("REX_SESSION").is_some()) {
         named.push(DefaultName::Rex);
