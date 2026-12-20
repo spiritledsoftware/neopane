@@ -163,7 +163,7 @@ fn handle_event(
             let mut refresh = state.refresh(&inspect)?;
             state.known_panes.remove(&pane);
             let mut closed = vec![pane];
-            closed.extend(refresh.closed.drain(..));
+            closed.append(&mut refresh.closed);
             Ok(format_closed_lines(&closed, refresh.new_focus))
         }
         Event::LayoutChanged => {
