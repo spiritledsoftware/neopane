@@ -1,6 +1,6 @@
 //! What `provider check` learns of Tern, for its `tern` section:
 //! `TERN_PANE_SOCKET`, `TERN_WINDOW_KEY` (`Some("")` vs `None`),
-//! `TERN_PANE`, and the daemon's `Welcome` protocol level, build, and
+//! `TERN_PANE`, and the Tern daemon's `Welcome` protocol level, build, and
 //! floor check (`>= 87`).
 
 use std::time::Duration;
@@ -30,16 +30,19 @@ fn probe_within(attach: &Attach, time: Duration) -> TernReport {
         (Some(socket), Some(window)) => Daemon::connect(socket.as_bytes(), window, time),
     };
 
-    let (protocol, build, daemon) = match connected {
+    let (protocol, build, answers, floor, error) = match connected {
         Ok(d) => {
             let w = d.welcome();
-            let floor = match d.below_floor() {
-                Some(why) => Err(why),
-                None => Ok(()),
-            };
-            (Some(w.version), w.build.clone(), floor)
+            let floor_err = d.below_floor();
+            (
+                Some(w.version),
+                w.build.clone(),
+                true,
+                floor_err.clone(),
+                floor_err,
+            )
         }
-        Err(why) => (None, None, Err(why)),
+        Err(why) => (None, None, false, None, Some(why)),
     };
 
     TernReport {
@@ -48,7 +51,9 @@ fn probe_within(attach: &Attach, time: Duration) -> TernReport {
         pane,
         protocol,
         build,
-        daemon,
+        answers,
+        floor,
+        error,
     }
 }
 
@@ -61,10 +66,14 @@ pub(crate) struct TernReport {
     pub window: Option<String>,
     /// `TERN_PANE`; None if unset or empty.
     pub pane: Option<String>,
-    /// Daemon protocol level from `Welcome.version`.
+    /// Tern daemon protocol level from `Welcome.version`.
     pub protocol: Option<u32>,
-    /// Daemon build hash/tag from `Welcome.build`, if reported.
+    /// Tern daemon build hash/tag from `Welcome.build`, if reported.
     pub build: Option<String>,
-    /// Whether the daemon answered `Hello` at protocol level `>= 87`, else why not.
-    pub daemon: Result<(), String>,
+    /// Whether the Tern daemon answered `Hello`.
+    pub answers: bool,
+    /// Protocol-floor refusal when the Tern daemon answered below level 87.
+    pub floor: Option<String>,
+    /// Connection error or protocol-floor refusal (JSON `"error"` field).
+    pub error: Option<String>,
 }

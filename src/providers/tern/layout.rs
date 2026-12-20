@@ -38,10 +38,7 @@ const MAX_CHROME: [f64; 2] = [12.0, 8.0];
 
 /// `report_layout`: live layout JSON for this Tern window.
 pub(super) fn report_layout(given: &Given) -> Result<String, Failure> {
-    let mut daemon = Daemon::of(given, LAYOUT_TIME)?;
-    if let Some(why) = daemon.below_floor() {
-        return Err(Failure::Unsupported(why));
-    }
+    let mut daemon = Daemon::ready(given, LAYOUT_TIME)?;
     let inspect = daemon.inspect()?;
     let structure = parse_structure(inspect.layout.as_deref())?;
     let report = build_layout(&structure, &inspect.panes)?;
@@ -262,7 +259,7 @@ fn line_extent(
         }
         let sum: Option<f64> = crossed
             .iter()
-            .map(|&id| measured_cells(id, panes).map(|c| f64::from(c[axis] + chrome)))
+            .map(|&id| measured_cells(id, panes).map(|c| f64::from(c[axis]) + f64::from(chrome)))
             .sum();
         if let Some(sum) = sum
             && best.is_none_or(|(n, _)| crossed.len() < n)

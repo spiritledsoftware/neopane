@@ -2,7 +2,7 @@
 //! tern CAPABILITY`, which its table runs for each capability. Its reach
 //! is one Tern window on one Tern daemon (`TERN_PANE_SOCKET` and
 //! `TERN_WINDOW_KEY`, with `find_vars = ["TERN_PANE"]`); Tern spaces inside
-//! that window are no boundary. Terminal ids are Tern pane ids (`u64`
+//! that Tern window are no boundary. Terminal ids are Tern pane ids (`u64`
 //! formatted as decimal strings).
 //!
 //! - `proto.rs`: minimal hand-written proto3 wire codec for `tern.daemon`
@@ -15,17 +15,17 @@
 //! - `proof.rs`: `find` and `<name>.inside.tern` (`Process` TTY proof
 //!   before `Structure` poll).
 //! - `layout.rs`: `report_layout` and `measure_window` (least-squares
-//!   chrome solver on measured panes, zoomed `~hidden`, own areas for PiPs
-//!   and Workplane sheets).
+//!   chrome solver on measured panes, zoomed `~hidden`, own areas for Tern
+//!   PiPs and Workplane sheets).
 //! - `open.rs`: `open_beside` and `open_tab_page` (preflight `Inspect`,
 //!   direct-argv `Spawn`, `Inspect` fence, CAS `SwapLayout`, `Kill`
 //!   rollback).
-//! - `place.rs`: `place_beside` and `resize` (active-tab line sum + chrome
-//!   with `RATIO` fallback).
+//! - `place.rs`: `place_beside` and `resize` (active Tern tab line sum +
+//!   chrome with `RATIO` fallback).
 //! - `focus.rs`: `focus` (`reveal`) and geometric `focus_direction`
-//!   (stopping at tab edges, unzooming when leaving a zoomed pane).
+//!   (stopping at Tern tab edges, unzooming when leaving a zoomed pane).
 //! - `events.rs`: `Subscribe` + `Inspect` filtered by `revision` and
-//!   `known_panes`.
+//!   tracked panes.
 //! - `check.rs`: `TernReport` for `provider check`.
 
 pub(crate) mod check;
@@ -46,7 +46,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use self::daemon::Daemon;
-use self::proto::PaneInfo;
+use self::proto::{Inspect, PaneInfo};
 use self::structure::{close_pane, parse_structure};
 use super::builtin::{DONE, FAILED, Given, UNSUPPORTED, print_line};
 use crate::config::Capability;
@@ -103,18 +103,15 @@ const CLEANUP_TIME: Duration = Duration::from_millis(500);
 /// already absent from both `Structure` and `Inspect.panes`.
 fn close(given: &Given) -> Result<(), Failure> {
     let terminal = parse_pane_id(&given.text("terminal")?)?;
-    let mut daemon = Daemon::of(given, CLOSE_TIME)?;
-    if let Some(why) = daemon.below_floor() {
-        return Err(Failure::Unsupported(why));
-    }
+    let mut daemon = Daemon::ready(given, CLOSE_TIME)?;
     let mut in_panes = false;
-    swap_cas_maybe_with_panes(&mut daemon, |structure, panes| {
+    swap_cas_maybe_with_panes(&mut daemon, None, |structure, panes| {
         in_panes = panes.iter().any(|p| p.pane == terminal);
         close_pane(structure, terminal)
     })?;
     if in_panes {
         daemon.kill(terminal)?;
-        // Fence so the daemon processes Kill before we exit.
+        // Fence so the Tern daemon processes Kill before we exit.
         let _ = daemon.inspect();
     }
     Ok(())
@@ -135,43 +132,51 @@ fn cleanup_kill(daemon: &Daemon, pane: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// Runs an optimistic-concurrency `SwapLayout` loop until `swapped: true`
-/// or the connection's deadline expires.
-fn swap_cas(
+/// Runs an optimistic-concurrency `SwapLayout` loop starting from an
+/// optional prefetched `Inspect` until `swapped: true` or the connection's
+/// deadline expires.
+fn swap_cas_from(
     daemon: &mut Daemon,
+    first: Option<Inspect>,
     mut edit: impl FnMut(&mut Value) -> Result<(), String>,
 ) -> Result<(), String> {
-    swap_cas_maybe_with_panes(daemon, |structure, _| {
+    swap_cas_maybe_with_panes(daemon, first, |structure, _| {
         edit(structure)?;
         Ok(true)
     })
 }
 
-/// Like [`swap_cas`], also passing `Inspect.panes` to `edit`.
+/// Runs an optimistic-concurrency `SwapLayout` loop passing `Inspect.panes`
+/// to `edit`.
 fn swap_cas_with_panes(
     daemon: &mut Daemon,
     mut edit: impl FnMut(&mut Value, &[PaneInfo]) -> Result<(), String>,
 ) -> Result<(), String> {
-    swap_cas_maybe_with_panes(daemon, |structure, panes| {
+    swap_cas_maybe_with_panes(daemon, None, |structure, panes| {
         edit(structure, panes)?;
         Ok(true)
     })
 }
 
-/// Like [`swap_cas`], skipping `SwapLayout` when `edit` returns `Ok(false)`.
+/// Like [`swap_cas_from`], skipping `SwapLayout` when `edit` returns
+/// `Ok(false)`.
 fn swap_cas_maybe(
     daemon: &mut Daemon,
     mut edit: impl FnMut(&mut Value) -> Result<bool, String>,
 ) -> Result<(), String> {
-    swap_cas_maybe_with_panes(daemon, |structure, _| edit(structure))
+    swap_cas_maybe_with_panes(daemon, None, |structure, _| edit(structure))
 }
 
 fn swap_cas_maybe_with_panes(
     daemon: &mut Daemon,
+    mut prefetched: Option<Inspect>,
     mut edit: impl FnMut(&mut Value, &[PaneInfo]) -> Result<bool, String>,
 ) -> Result<(), String> {
     loop {
-        let inspect = daemon.inspect()?;
+        let inspect = match prefetched.take() {
+            Some(i) => i,
+            None => daemon.inspect()?,
+        };
         let mut structure = parse_structure(inspect.layout.as_deref())?;
         if !edit(&mut structure, &inspect.panes)? {
             return Ok(());

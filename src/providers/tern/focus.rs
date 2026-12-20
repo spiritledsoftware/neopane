@@ -4,10 +4,11 @@
 //!   `active`, `recent`, and `reveal: Some(pane)` (always publishing,
 //!   since `Adopt::Update` requires `reveal` to move an attached GUI
 //!   window's view).
-//! - `focus_direction` resolves `COUNT` steps locally on the active tab's
-//!   split tree using Tern's `Node::neighbor_by` geometry, stopping at tab
-//!   edges, stepping out of a PiP via its owner, and unzooming when moving
-//!   off a zoomed pane, committing one `SwapLayout` only if focus moved.
+//! - `focus_direction` resolves `COUNT` steps locally on the active Tern
+//!   tab's split tree using Tern's `Node::neighbor_by` geometry, stopping
+//!   at tab edges, stepping out of a Tern PiP via its owner, and unzooming
+//!   when moving off a zoomed pane, committing one `SwapLayout` only if
+//!   focus moved.
 
 use std::time::Duration;
 
@@ -21,23 +22,19 @@ use crate::providers::builtin::Given;
 /// Budget for `focus` and `focus_direction`, of their 2 s timeout.
 const FOCUS_TIME: Duration = Duration::from_millis(1500);
 
-/// `focus`: moves focus to `TERMINAL` (across tabs and spaces).
+/// `focus`: moves focus to `TERMINAL` (across Tern tabs and Tern spaces).
 pub(super) fn focus(given: &Given) -> Result<(), Failure> {
     let terminal = parse_pane_id(&given.text("terminal")?)?;
-    let mut daemon = Daemon::of(given, FOCUS_TIME)?;
-    if let Some(why) = daemon.below_floor() {
-        return Err(Failure::Unsupported(why));
-    }
-    let raise_id = daemon.alloc_id().unwrap_or(0);
+    let mut daemon = Daemon::ready(given, FOCUS_TIME)?;
     swap_cas_maybe(&mut daemon, |structure| {
-        focus_pane(structure, terminal, raise_id)?;
+        focus_pane(structure, terminal)?;
         Ok(true)
     })?;
     Ok(())
 }
 
 /// `focus_direction`: moves focus `COUNT` steps in `DIRECTION`, stopping
-/// at tab edges.
+/// at Tern tab edges.
 pub(super) fn focus_direction(given: &Given) -> Result<(), Failure> {
     let dir = Dir::parse(&given.text("direction")?)?;
     let raw_count = given.var("count").unwrap_or_default();
@@ -52,23 +49,20 @@ pub(super) fn focus_direction(given: &Given) -> Result<(), Failure> {
             ))
         })?;
 
-    let mut daemon = Daemon::of(given, FOCUS_TIME)?;
-    if let Some(why) = daemon.below_floor() {
-        return Err(Failure::Unsupported(why));
-    }
+    let mut daemon = Daemon::ready(given, FOCUS_TIME)?;
     swap_cas_maybe(&mut daemon, |structure| {
         let Some(landed) = step_direction(structure, dir, count)? else {
             return Ok(false);
         };
-        focus_pane(structure, landed, 0)?;
+        focus_pane(structure, landed)?;
         Ok(true)
     })?;
     Ok(())
 }
 
-/// Resolves `count` geometric steps from the active tab's focused pane.
+/// Resolves `count` geometric steps from the active Tern tab's focused pane.
 /// Returns `Ok(Some(landed))` if focus moved, `Ok(None)` if already at an
-/// edge (or if there is no active tab/focus).
+/// edge (or if there is no active Tern tab/focus).
 fn step_direction(structure: &Value, dir: Dir, count: u32) -> Result<Option<u64>, String> {
     let Some(active) = structure.get("active").and_then(Value::as_u64) else {
         return Ok(None);

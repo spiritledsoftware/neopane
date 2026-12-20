@@ -1,14 +1,20 @@
-//! `events` for Tern: subscribes to daemon events on a single held
+//! `events` for Tern: subscribes to Tern daemon events on a single held
 //! `ClientKind::Cli` connection and re-reads `Inspect` to track this Tern
 //! window's focus and layout changes (ADR 0022).
 //!
 //! Because Tern broadcasts `Event`s across all window keys without
 //! filtering, this filters cross-window noise by checking `Inspect.revision`
-//! on `LayoutChanged` and `known_panes` on `PaneClosed` / `PaneExited` /
-//! `PaneResized` (and `Inspect.panes` membership on `PaneSpawned`).
+//! on `LayoutChanged` and per-window tracked panes on `PaneClosed`,
+//! `PaneExited`, `PaneResized`, and `PaneSpawned`.
+//!
+//! Because Tern removes a closed pane via `SwapLayout` before `Kill`, a
+//! `LayoutChanged` refresh that sees one or more non-parked panes leave
+//! `Structure` reports `"closed"` and any focus change on the same line
+//! immediately (preventing `"focus"` from arriving before `"closed"`), and
+//! suppresses the trailing `PaneClosed` duplicate.
 //!
 //! Protocol levels below `87` exit `69` (unsupported); any EOF, error, or
-//! timeout after startup exits `1` so the daemon restarts `events`.
+//! timeout after startup exits `1` so neopane restarts `events`.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -18,18 +24,15 @@ use serde_json::{Map, Value, json};
 use super::Failure;
 use super::daemon::Daemon;
 use super::proto::{EVENTS_MASK, Event, Inspect};
-use super::structure::{active_focus, parse_structure};
+use super::structure::{active_focus, collect_structure_panes, is_parked, parse_structure};
 use crate::providers::builtin::{DONE, Given, print_line};
 
 /// Budget for initial connect/subscribe and each `Inspect` refresh.
 const ASK_TIME: Duration = Duration::from_millis(900);
 
-/// Runs `events` until the daemon ends it or stdout closes.
+/// Runs `events` until the Tern daemon ends it or stdout closes.
 pub(super) fn events(given: &Given) -> Result<(), Failure> {
-    let mut daemon = Daemon::of(given, ASK_TIME)?;
-    if let Some(why) = daemon.below_floor() {
-        return Err(Failure::Unsupported(why));
-    }
+    let mut daemon = Daemon::ready(given, ASK_TIME)?;
     // Subscribe BEFORE initial Inspect so no event between baseline and
     // subscription is missed.
     daemon.subscribe(EVENTS_MASK)?;
@@ -45,22 +48,19 @@ pub(super) fn events(given: &Given) -> Result<(), Failure> {
     }
 
     loop {
-        let mut ev = daemon.next_event()?;
-        // Coalesce bursty consecutive LayoutChanged frames already queued.
+        let ev = daemon.next_event()?;
+        // Coalesce bursty consecutive LayoutChanged frames already queued,
+        // without discarding any trailing non-LayoutChanged event.
         if ev == Event::LayoutChanged {
-            while let Some(next) = daemon.try_pop_event() {
-                if next != Event::LayoutChanged {
-                    ev = next;
-                    break;
-                }
+            while daemon.peek_event() == Some(&Event::LayoutChanged) {
+                let _ = daemon.try_pop_event();
             }
         }
-        let line = match handle_event(&mut daemon, &mut state, ev)? {
-            Some(line) => line,
-            None => continue,
-        };
-        if print_line(line.as_bytes()) != DONE {
-            return Err(Failure::Failed("the reader is gone".into()));
+        let lines = handle_event(&mut daemon, &mut state, ev)?;
+        for line in lines {
+            if print_line(line.as_bytes()) != DONE {
+                return Err(Failure::Failed("the reader is gone".into()));
+            }
         }
     }
 }
@@ -68,155 +68,159 @@ pub(super) fn events(given: &Given) -> Result<(), Failure> {
 struct WindowState {
     revision: u64,
     focus: Option<u64>,
-    /// Live panes belonging to this Tern window (`Inspect.panes` with
-    /// `exited.is_none()`, plus leaves/pips/sheets in `Structure`).
+    /// Panes currently in this Tern window's `Structure` (`root`, `pips`,
+    /// `sheets`).
+    structure_panes: HashSet<u64>,
+    /// Live panes in this Tern window's `Inspect.panes` (`exited.is_none()`)
+    /// unioned with `structure_panes`.
     known_panes: HashSet<u64>,
-    /// Panes that disappeared from `known_panes` during a `LayoutChanged`
-    /// refresh (e.g. `close` runs `SwapLayout` before `Kill`) and are
-    /// awaiting their `PaneClosed` / `PaneExited` event.
-    pending_close: HashSet<u64>,
-    /// Panes for which we already emitted `{"closed": ...}`, preventing a
-    /// `PaneExited` followed by `PaneClosed` from double-firing.
+    /// Panes already emitted as `{"closed": ...}`, preventing `LayoutChanged`
+    /// + `PaneClosed` or `PaneExited` + `PaneClosed` from double-firing.
     reported_closed: HashSet<u64>,
+}
+
+struct Refresh {
+    new_focus: Option<u64>,
+    closed: Vec<u64>,
 }
 
 impl WindowState {
     fn from_inspect(inspect: &Inspect) -> Result<Self, String> {
         let structure = parse_structure(inspect.layout.as_deref())?;
         let focus = active_focus(&structure);
-        let mut known_panes = HashSet::new();
+        let mut structure_panes = HashSet::new();
+        collect_structure_panes(&structure, &mut structure_panes);
+        let mut known_panes = structure_panes.clone();
         for p in &inspect.panes {
             if p.exited.is_none() {
                 known_panes.insert(p.pane);
             }
         }
-        collect_structure_panes(&structure, &mut known_panes);
         Ok(Self {
             revision: inspect.revision,
             focus,
+            structure_panes,
             known_panes,
-            pending_close: HashSet::new(),
             reported_closed: HashSet::new(),
         })
     }
 
-    /// Updates `revision`, `focus`, and `known_panes` from a fresh
-    /// `Inspect`, moving any disappeared panes into `pending_close` unless
-    /// already reported closed.
-    fn refresh(&mut self, inspect: &Inspect) -> Result<Option<u64>, String> {
-        let next = Self::from_inspect(inspect)?;
+    /// Updates state from a fresh `Inspect`, returning any focus change
+    /// and any non-parked panes that vanished from `Structure` (not yet
+    /// reported closed).
+    fn refresh(&mut self, inspect: &Inspect) -> Result<Refresh, String> {
+        let structure = parse_structure(inspect.layout.as_deref())?;
+        let next_focus = active_focus(&structure);
+        let mut next_structure = HashSet::new();
+        collect_structure_panes(&structure, &mut next_structure);
+        let mut next_known = next_structure.clone();
+        for p in &inspect.panes {
+            if p.exited.is_none() {
+                next_known.insert(p.pane);
+            }
+        }
+
+        let mut closed: Vec<u64> = self
+            .structure_panes
+            .iter()
+            .copied()
+            .filter(|&pane| {
+                !next_structure.contains(&pane)
+                    && !is_parked(&structure, pane)
+                    && !self.reported_closed.contains(&pane)
+            })
+            .collect();
+        closed.sort_unstable();
+        for &pane in &closed {
+            self.reported_closed.insert(pane);
+        }
+
         let prev_focus = self.focus;
-        for &pane in &self.known_panes {
-            if !next.known_panes.contains(&pane) && !self.reported_closed.contains(&pane) {
-                self.pending_close.insert(pane);
-            }
-        }
-        self.revision = next.revision;
-        self.focus = next.focus;
-        self.known_panes = next.known_panes;
-        Ok(self.focus.filter(|_| self.focus != prev_focus))
+        self.revision = inspect.revision;
+        self.focus = next_focus;
+        self.structure_panes = next_structure;
+        self.known_panes = next_known;
+        Ok(Refresh {
+            new_focus: next_focus.filter(|_| next_focus != prev_focus),
+            closed,
+        })
     }
 }
 
-fn collect_structure_panes(structure: &Value, out: &mut HashSet<u64>) {
-    let Some(tabs) = structure.get("tabs").and_then(Value::as_array) else {
-        return;
-    };
-    for tab in tabs {
-        if let Some(root) = tab.get("root") {
-            collect_node_leaves(root, out);
-        }
-        for p in tab
-            .get("pips")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(id) = p["pane"].as_u64() {
-                out.insert(id);
-            }
-        }
-        for s in tab
-            .get("sheets")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(id) = s["pane"].as_u64() {
-                out.insert(id);
-            }
-        }
-    }
-}
-
-fn collect_node_leaves(node: &Value, out: &mut HashSet<u64>) {
-    if let Some(id) = node.get("Leaf").and_then(Value::as_u64) {
-        out.insert(id);
-    } else if let Some(split) = node.get("Split") {
-        collect_node_leaves(&split["a"], out);
-        collect_node_leaves(&split["b"], out);
-    }
-}
-
-/// Processes one incoming event. Returns `Ok(Some(line))` to print or
-/// `Ok(None)` when the event belonged to another Tern window key.
+/// Processes one incoming event, returning zero or more output lines.
 fn handle_event(
     daemon: &mut Daemon,
     state: &mut WindowState,
     ev: Event,
-) -> Result<Option<String>, String> {
+) -> Result<Vec<String>, String> {
     match ev {
-        Event::PaneClosed { pane } | Event::PaneExited { pane, .. } => {
-            if state.reported_closed.contains(&pane) {
-                return Ok(None);
+        Event::PaneClosed { pane } | Event::PaneExited { pane } => {
+            if state.reported_closed.contains(&pane) || !state.known_panes.contains(&pane) {
+                return Ok(Vec::new());
             }
-            let ours = state.known_panes.contains(&pane) || state.pending_close.contains(&pane);
-            if !ours {
-                return Ok(None);
-            }
-            state.pending_close.remove(&pane);
             state.reported_closed.insert(pane);
             let inspect = daemon.inspect_by(Instant::now() + ASK_TIME)?;
-            let new_focus = state.refresh(&inspect)?;
+            let mut refresh = state.refresh(&inspect)?;
             state.known_panes.remove(&pane);
-            state.pending_close.remove(&pane);
-            let mut obj = Map::new();
-            obj.insert("closed".into(), pane.to_string().into());
-            if let Some(f) = new_focus {
-                obj.insert("focus".into(), f.to_string().into());
-            }
-            Ok(Some(Value::Object(obj).to_string()))
+            let mut closed = vec![pane];
+            closed.extend(refresh.closed.drain(..));
+            Ok(format_closed_lines(&closed, refresh.new_focus))
         }
         Event::LayoutChanged => {
             let inspect = daemon.inspect_by(Instant::now() + ASK_TIME)?;
             if inspect.revision == state.revision {
-                return Ok(None);
+                return Ok(Vec::new());
             }
-            let line = match state.refresh(&inspect)? {
+            let refresh = state.refresh(&inspect)?;
+            if !refresh.closed.is_empty() {
+                return Ok(format_closed_lines(&refresh.closed, refresh.new_focus));
+            }
+            let line = match refresh.new_focus {
                 Some(f) => json!({ "focus": f.to_string() }).to_string(),
                 None => String::new(),
             };
-            Ok(Some(line))
+            Ok(vec![line])
         }
         Event::PaneSpawned { pane } => {
             let inspect = daemon.inspect_by(Instant::now() + ASK_TIME)?;
             let belongs = inspect.panes.iter().any(|p| p.pane == pane);
             if !belongs && inspect.revision == state.revision {
-                return Ok(None);
+                return Ok(Vec::new());
             }
-            let line = match state.refresh(&inspect)? {
+            let refresh = state.refresh(&inspect)?;
+            if !refresh.closed.is_empty() {
+                return Ok(format_closed_lines(&refresh.closed, refresh.new_focus));
+            }
+            let line = match refresh.new_focus {
                 Some(f) => json!({ "focus": f.to_string() }).to_string(),
                 None => String::new(),
             };
-            Ok(Some(line))
+            Ok(vec![line])
         }
         Event::PaneResized { pane } => {
             if state.known_panes.contains(&pane) {
-                Ok(Some(String::new()))
+                Ok(vec![String::new()])
             } else {
-                Ok(None)
+                Ok(Vec::new())
             }
         }
-        Event::Other => Ok(None),
+        Event::Other => Ok(Vec::new()),
     }
+}
+
+/// Emits one `{"closed":...}` line per closed pane, attaching `"focus"` on
+/// the first line so neopane never sees a fallback focus before its close.
+fn format_closed_lines(closed: &[u64], new_focus: Option<u64>) -> Vec<String> {
+    let mut lines = Vec::with_capacity(closed.len());
+    for (idx, &pane) in closed.iter().enumerate() {
+        let mut obj = Map::new();
+        obj.insert("closed".into(), pane.to_string().into());
+        if idx == 0
+            && let Some(f) = new_focus
+        {
+            obj.insert("focus".into(), f.to_string().into());
+        }
+        lines.push(Value::Object(obj).to_string());
+    }
+    lines
 }

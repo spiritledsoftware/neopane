@@ -3,7 +3,7 @@
 # for CI: the built-in tern pane provider's live tests (tests/tern.rs)
 # need a headless `tern daemon` and panic without it under CI.
 #
-# Fetches the pinned release archive directly from build.stencil.so,
+# Fetches the pinned release archive directly from dl.stencil.so,
 # checks its SHA-256 against the release manifest sums below, unpacks
 # Tern.app (macOS, keeping its code signature intact and linking
 # $DIR/tern -> Tern.app/Contents/MacOS/tern) or tern/tern (Linux), and

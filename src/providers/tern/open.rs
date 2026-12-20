@@ -3,18 +3,21 @@
 //! Both preflight `ORIGIN` via `Inspect`, send `Request::Spawn` with the
 //! direct UTF-8 attach argv (`keep_open: false`), fence with `Inspect` to
 //! catch any id-less `Reply::Failed`, commit the new pane into `Structure`
-//! via optimistic-concurrency `SwapLayout` (omitting `reveal` and keeping
-//! focus unchanged), and `Kill` the spawned pane on failure.
+//! via optimistic-concurrency `SwapLayout` (reusing the fence `Inspect`,
+//! omitting `reveal`, and keeping focus unchanged), and `Kill` the spawned
+//! pane on any post-spawn failure (including a fence error or timeout).
 
 use std::time::Duration;
+
+use serde_json::Value;
 
 use super::daemon::Daemon;
 use super::proto::Spawn;
 use super::structure::{
-    Dir, MAX_DEPTH, PaneKind, find_pane, is_indivisible, node_depth, open_tab_after, pane_cwd,
-    parse_structure, split_beside,
+    Dir, SplitPlacement, check_splittable, find_pane, open_tab_after, pane_cwd, parse_structure,
+    split_beside,
 };
-use super::{Failure, cleanup_kill, parse_pane_id, swap_cas};
+use super::{Failure, cleanup_kill, parse_pane_id, swap_cas_from};
 use crate::providers::builtin::Given;
 
 /// Budget for `open_beside` and `open_tab_page`, of their 5 s timeout,
@@ -30,45 +33,38 @@ pub(super) fn open_beside(given: &Given) -> Result<String, Failure> {
     let attach = given.attach_strings("Tern")?;
     let (cols, rows) = spawn_size(given);
 
-    let mut daemon = Daemon::of(given, OPEN_TIME)?;
-    if let Some(why) = daemon.below_floor() {
-        return Err(Failure::Unsupported(why));
-    }
+    let mut daemon = Daemon::ready(given, OPEN_TIME)?;
 
     // Preflight origin before spawning so bad origins don't leak a PTY.
     let initial = daemon.inspect()?;
     let structure = parse_structure(initial.layout.as_deref())?;
-    preflight_split(&structure, origin)?;
+    check_splittable(&structure, origin)?;
     let cwd = resolve_cwd(&structure, origin);
 
     let new_pane = daemon.alloc_id()?;
     let new_split = daemon.alloc_id()?;
-    spawn_and_fence(&mut daemon, new_pane, &cwd, &attach, cols, rows)?;
-
-    let commit = swap_cas(&mut daemon, |s| {
-        split_beside(s, origin, new_pane, new_split, dir, ratio, &cwd)
-    });
-    if let Err(why) = commit {
-        if let Err(kill_why) = cleanup_kill(&daemon, new_pane) {
-            return Err(Failure::Failed(format!("{why}; cleanup kill: {kill_why}")));
-        }
-        return Err(Failure::Failed(why));
-    }
+    let place = SplitPlacement {
+        origin,
+        pane: new_pane,
+        split_id: new_split,
+        dir,
+        ratio,
+    };
+    spawn_and_commit(&mut daemon, new_pane, &cwd, &attach, cols, rows, |s| {
+        split_beside(s, &place, &cwd)
+    })?;
     Ok(new_pane.to_string())
 }
 
 /// `open_tab_page`: spawns a pane running `ATTACH` in a new Tern tab right
-/// after `ORIGIN`'s tab in `ORIGIN`'s space, keeping `active`, `space`,
-/// and zoom unchanged.
+/// after `ORIGIN`'s tab in `ORIGIN`'s Tern space, keeping `active`,
+/// `space`, and zoom unchanged.
 pub(super) fn open_tab_page(given: &Given) -> Result<String, Failure> {
     let origin = parse_pane_id(&given.text("origin")?)?;
     let attach = given.attach_strings("Tern")?;
     let (cols, rows) = spawn_size(given);
 
-    let mut daemon = Daemon::of(given, OPEN_TIME)?;
-    if let Some(why) = daemon.below_floor() {
-        return Err(Failure::Unsupported(why));
-    }
+    let mut daemon = Daemon::ready(given, OPEN_TIME)?;
 
     let initial = daemon.inspect()?;
     let structure = parse_structure(initial.layout.as_deref())?;
@@ -81,37 +77,10 @@ pub(super) fn open_tab_page(given: &Given) -> Result<String, Failure> {
 
     let new_pane = daemon.alloc_id()?;
     let new_tab = daemon.alloc_id()?;
-    spawn_and_fence(&mut daemon, new_pane, &cwd, &attach, cols, rows)?;
-
-    let commit = swap_cas(&mut daemon, |s| {
+    spawn_and_commit(&mut daemon, new_pane, &cwd, &attach, cols, rows, |s| {
         open_tab_after(s, origin, new_tab, new_pane, &cwd)
-    });
-    if let Err(why) = commit {
-        if let Err(kill_why) = cleanup_kill(&daemon, new_pane) {
-            return Err(Failure::Failed(format!("{why}; cleanup kill: {kill_why}")));
-        }
-        return Err(Failure::Failed(why));
-    }
+    })?;
     Ok(new_pane.to_string())
-}
-
-fn preflight_split(structure: &serde_json::Value, origin: u64) -> Result<(), String> {
-    if is_indivisible(structure, origin) {
-        return Err(format!("Tern pane {origin} is indivisible"));
-    }
-    let Some((tab_idx, PaneKind::Leaf)) = find_pane(structure, origin) else {
-        return Err(format!(
-            "Tern pane {origin} isn't a tiled pane in any Tern tab"
-        ));
-    };
-    let depth = node_depth(&structure["tabs"][tab_idx]["root"], origin)
-        .ok_or_else(|| format!("Tern pane {origin} isn't in its tab's split tree"))?;
-    if depth + 1 > MAX_DEPTH {
-        return Err(format!(
-            "splitting Tern pane {origin} would exceed depth {MAX_DEPTH}"
-        ));
-    }
-    Ok(())
 }
 
 fn spawn_size(given: &Given) -> (u32, u32) {
@@ -120,7 +89,7 @@ fn spawn_size(given: &Given) -> (u32, u32) {
     (cols, rows)
 }
 
-fn resolve_cwd(structure: &serde_json::Value, origin: u64) -> String {
+fn resolve_cwd(structure: &Value, origin: u64) -> String {
     if let Some(cwd) = pane_cwd(structure, origin) {
         return cwd.to_string();
     }
@@ -130,19 +99,22 @@ fn resolve_cwd(structure: &serde_json::Value, origin: u64) -> String {
         .unwrap_or_default()
 }
 
-/// Sends `Request::Spawn` and follows with an `Inspect` fence to catch any
-/// id-less `Reply::Failed` for `pane`.
-fn spawn_and_fence(
+/// Sends `Request::Spawn`, fences with `Inspect` (catching any id-less
+/// `Reply::Failed`), commits `edit` via CAS `SwapLayout` starting from the
+/// fence `Inspect`, and rolls back with `cleanup_kill` on any post-spawn
+/// failure.
+fn spawn_and_commit(
     daemon: &mut Daemon,
     pane: u64,
     cwd: &str,
     attach: &[String],
     cols: u32,
     rows: u32,
-) -> Result<(), String> {
+    edit: impl FnMut(&mut Value) -> Result<(), String>,
+) -> Result<(), Failure> {
     let (program, args) = attach
         .split_first()
-        .ok_or("attach command has no program")?;
+        .ok_or_else(|| Failure::Failed("attach command has no program".into()))?;
     daemon.spawn(&Spawn {
         pane,
         cwd,
@@ -152,9 +124,20 @@ fn spawn_and_fence(
         rows,
         keep_open: false,
     })?;
-    let _ = daemon.inspect()?;
-    if let Some(err) = daemon.take_failed(pane) {
-        return Err(format!("Tern couldn't spawn pane {pane}: {err}"));
+
+    let commit = (|| -> Result<(), String> {
+        let fence = daemon.inspect()?;
+        if let Some(err) = daemon.take_failed(pane) {
+            return Err(format!("Tern couldn't spawn pane {pane}: {err}"));
+        }
+        swap_cas_from(daemon, Some(fence), edit)
+    })();
+
+    if let Err(why) = commit {
+        if let Err(kill_why) = cleanup_kill(daemon, pane) {
+            return Err(Failure::Failed(format!("{why}; cleanup kill: {kill_why}")));
+        }
+        return Err(Failure::Failed(why));
     }
     Ok(())
 }

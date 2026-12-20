@@ -687,15 +687,15 @@ fn herdr_app_json(h: &HerdrAppReport) -> Value {
     })
 }
 
-/// The tern section's lines: its daemon socket, window key, pane, protocol
-/// level and build.
+/// The tern section's lines: its Tern daemon socket, Tern window key, Tern
+/// pane, protocol level and build.
 fn tern_lines(t: &TernReport) -> Vec<String> {
     let mut lines = vec![match &t.socket {
         Some(socket) => format!("tern  {socket}"),
         None => "tern  none: TERN_PANE_SOCKET isn't set".into(),
     }];
     lines.push(match &t.window {
-        Some(w) if w.is_empty() => "  window  \"\" (first window)".into(),
+        Some(w) if w.is_empty() => "  window  \"\" (first Tern window)".into(),
         Some(w) => format!("  window  {w}"),
         None => "  window  none: TERN_WINDOW_KEY isn't set".into(),
     });
@@ -709,10 +709,17 @@ fn tern_lines(t: &TernReport) -> Vec<String> {
         lines.push(format!("  build  {build}"));
     }
     if t.socket.is_some() && t.window.is_some() {
-        lines.push(match &t.daemon {
-            Ok(()) => "  daemon  answers".into(),
-            Err(why) => format!("  daemon  doesn't answer: {why}"),
+        lines.push(if t.answers {
+            "  Tern daemon  answers".into()
+        } else {
+            format!(
+                "  Tern daemon  doesn't answer: {}",
+                t.error.as_deref().unwrap_or("unknown error")
+            )
         });
+        if let Some(floor) = &t.floor {
+            lines.push(format!("  missing  every capability ({floor})"));
+        }
     }
     lines
 }
@@ -725,8 +732,8 @@ fn tern_json(t: &TernReport) -> Value {
         "pane": t.pane,
         "protocol": t.protocol,
         "build": t.build,
-        "answers": t.daemon.is_ok(),
-        "error": t.daemon.as_ref().err(),
+        "answers": t.answers && t.floor.is_none(),
+        "error": t.error,
     })
 }
 

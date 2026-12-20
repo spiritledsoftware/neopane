@@ -54,7 +54,7 @@ impl TernDaemon {
             .env("TERN_CONFIG_DIR", &config_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::null());
         let child = cmd.spawn().expect("spawn tern daemon");
 
         // Poll until the socket accepts connections.
@@ -385,7 +385,7 @@ fn headless_tern_daemon_exercises_all_capabilities_and_events() {
         .env(format!("{pfx}_PROTOCOL"), "1")
         .env(format!("{pfx}_CAPABILITY"), "events")
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::null());
     let mut ev_child = ev_cmd.spawn().expect("spawn tern events");
     let ev_stdout = ev_child.stdout.take().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -420,7 +420,26 @@ fn headless_tern_daemon_exercises_all_capabilities_and_events() {
     }
     assert!(saw_focus, "events never reported focus move to {left_pane}");
 
-    // 8. close: removes tab_pane, triggers closed event, and is idempotent on repeat.
+    // 8. close on focused pane: events must emit `closed` on the SAME line
+    //    as (or before) any fallback `focus`, never `focus` before `closed`.
+    assert!(
+        daemon
+            .builtin("focus", "", &[("TERMINAL", &tab_pane)])
+            .status
+            .success()
+    );
+    let mut saw_tab_focus = false;
+    for _ in 0..5 {
+        let line = read_line_within(&rx, Duration::from_secs(5));
+        if let Ok(v) = serde_json::from_str::<Value>(&line)
+            && v["focus"] == tab_pane
+        {
+            saw_tab_focus = true;
+            break;
+        }
+    }
+    assert!(saw_tab_focus, "events never reported focus on {tab_pane}");
+
     let closed = daemon.builtin("close", "", &[("TERMINAL", &tab_pane)]);
     assert!(
         closed.status.success(),
@@ -430,11 +449,15 @@ fn headless_tern_daemon_exercises_all_capabilities_and_events() {
     let mut saw_closed = false;
     for _ in 0..5 {
         let line = read_line_within(&rx, Duration::from_secs(5));
-        if let Ok(v) = serde_json::from_str::<Value>(&line)
-            && v["closed"] == tab_pane
-        {
-            saw_closed = true;
-            break;
+        if let Ok(v) = serde_json::from_str::<Value>(&line) {
+            if v["closed"] == tab_pane {
+                saw_closed = true;
+                break;
+            }
+            assert!(
+                v.get("focus").is_none(),
+                "events emitted fallback focus before closed: {line}"
+            );
         }
     }
     assert!(saw_closed, "events never reported closed {tab_pane}");
@@ -470,10 +493,14 @@ fn provider_show_and_check_report_tern_and_default_chooses_it() {
     // `provider check --no-find --json` chooses tern by default and reports protocol >= 87.
     let tmp = Path::new(&daemon.dir).join("xdg");
     std::fs::create_dir_all(&tmp).unwrap();
+    let pfx = upper();
     let mut check = Command::new(exe());
     without_provider_vars(&mut check);
+    without_prefixed(&mut check, &format!("{pfx}_"));
     let check_out = check
+        .env_remove(&pfx)
         .args(["provider", "check", "--no-find", "--json"])
+        .env("HOME", &tmp)
         .env("XDG_CONFIG_HOME", &tmp)
         .env("TERM_PROGRAM", "tern")
         .env("TERN_PANE", &pane)

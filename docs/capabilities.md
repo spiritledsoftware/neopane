@@ -839,82 +839,87 @@ the daemon run.
 
 `<name>.builtin.tern()`, its table named `tern` (ADR 0022): `find`, `close`,
 `open_beside`, `open_tab_page`, `place_beside`, `resize`, `focus`,
-`focus_direction`, `report_layout` and `events`, speaking Tern's session
-daemon Unix socket (`TERN_PANE_SOCKET`) directly as `ClientKind::Cli` using
-4-byte little-endian length-prefixed proto3 frames and in-place
-`Structure` JSON mutations via optimistic-concurrency `SwapLayout`. Context
-variables `TERN_PANE_SOCKET` and `TERN_WINDOW_KEY` (empty string for the
-first window), find variable `TERN_PANE`: one Tern window is reach, its
-Tern spaces no boundary. Terminal ids are Tern pane ids (`u64` decimal
-strings). Requires daemon protocol level 87 (Tern v1.0.0) or newer: below
-87, `find` refuses (exit 1) and all other capabilities exit 69.
+`focus_direction`, `report_layout` and `events`, speaking the Tern daemon's
+Unix socket (`TERN_PANE_SOCKET`) directly as `ClientKind::Cli` using 4-byte
+little-endian length-prefixed proto3 frames and in-place `Structure` JSON
+mutations via optimistic-concurrency `SwapLayout`. Context variables
+`TERN_PANE_SOCKET` and `TERN_WINDOW_KEY` (empty string for the first Tern
+window), find variable `TERN_PANE`: one Tern window is reach, its Tern spaces
+no boundary. Terminal ids are Tern pane ids (`u64` decimal strings). Requires
+Tern daemon protocol level 87 (Tern v1.0.0) or newer: below 87, `find` refuses
+(exit 1) and all other capabilities exit 69.
 
 - `find`: `TERN_PANE` (`<NAME>_ENV_TERN_PANE`) as `u64`, non-empty
   `TERN_PANE_SOCKET`, present `TERN_WINDOW_KEY` (`""` allowed), and a
   character-device `TTY`. `Hello { version: 87, kind: Cli, window }` checks
-  protocol `>= 87`; `Inspect` finds the pane live (`exited` unset);
+  protocol `>= 87`; `Inspect` finds the Tern pane live (`exited` unset);
   `Process` proves `child.pid`'s controlling terminal matches `TTY` by
   device before polling `Structure` (unreadable pid/tty trusts `TERN_PANE`
-  with a stderr warning); then confirms the pane appears in some tab's
-  `root`, `pips` or `sheets` (polling `Inspect` every 25 ms up to 1 s
+  with a stderr warning); then confirms the Tern pane appears in some Tern
+  tab's `root`, `pips` or `sheets` (polling `Inspect` every 25 ms up to 1 s
   within 2.5 s; parked panes are refused). Local PTYs opened by remote Tern
   clients (`ssh-key`/`tailscale`) are accepted. `<name>.inside.tern` runs
   the same proof within 0.5 s, unprovable being no.
 - `open_beside`: preflights `ORIGIN` as a tiled non-indivisible leaf
-  (refusing PiPs, sheets, Workplanes, fullscreen plugins, and split depth
-  past 32), allocates pane and split ids from `Welcome.ids`, sends
+  (refusing Tern PiPs, sheets, Workplanes, fullscreen plugins, and split
+  depth past 32), allocates pane and split ids from `Welcome.ids`, sends
   `Request::Spawn` with direct UTF-8 argv from `ATTACH` and `keep_open:
   false`, fences with `Inspect` to catch id-less `Reply::Failed`, commits
   via CAS `SwapLayout` (4 s budget, omitting `reveal`, clearing
   `tab.zoomed`, clamping `RATIO` to `0.1..=0.9`, preserving focus), and
-  sends `Request::Kill` on a fresh connection (0.5 s) if committing fails.
+  sends `Request::Kill` on a fresh connection (0.5 s) if either the fence
+  or committing fails.
 - `open_tab_page`: same spawn/fence/CAS/rollback flow, inserting a new
-  `SavedTab` right after `ORIGIN`'s tab in `ORIGIN`'s space, keeping
-  `active`, `space`, focus and zoom unchanged.
+  `SavedTab` right after `ORIGIN`'s Tern tab in `ORIGIN`'s Tern space,
+  keeping `active`, `space`, focus and zoom unchanged.
 - `place_beside`: single CAS `SwapLayout` (1.5 s, omitting `reveal`)
-  detaching `TERMINAL` (handling PiP rebind via `Node::heir`, focus via
-  `cycle(-1)` + unzoom, sole-leaf tab removal / PiP landing + `active` /
-  `recent` repair) and splicing it beside `ORIGIN` in `DIRECTION`, sizing
-  with `SIZE` when the active tab has measured panes (else `RATIO`), and
-  clearing `dst_tab.zoomed`. Preserves the pane id.
+  measuring the Tern window from the pre-move `Structure` and `Inspect.panes`,
+  detaching `TERMINAL` (handling Tern PiP rebind via `Node::heir`, focus via
+  `cycle(-1)` + unzoom while preserving `TERMINAL`'s focus on same-tab moves,
+  sole-leaf Tern tab removal / Tern PiP landing + `active`/`space`/`recent`
+  repair) and splicing it beside `ORIGIN` in `DIRECTION`, sizing with `SIZE`
+  when the active Tern tab has measured Tern panes (else `RATIO`), and
+  clearing `dst_tab.zoomed`. Preserves the Tern pane id.
 - `resize`: finds the lowest `Split` holding `TERMINAL` and `ORIGIN` along
-  `DIRECTION`, computes tab outer extent via a line sum across the active
-  tab's measured panes (`exited` unset, `width > 0`, `height > 0`) plus
-  solved chrome (or the zoomed pane alone when zoomed), and sets
-  `Split.ratio` for `SIZE` plus the subtree's chrome (`0.1..=0.9`),
-  falling back to `RATIO` when unmeasured (e.g. headless daemons or
-  unfocused unsized windows). Leaves `tab.zoomed` unchanged.
+  `DIRECTION`, computes Tern tab outer extent via a line sum across the
+  active Tern tab's measured Tern panes (`exited` unset, `width > 0`,
+  `height > 0`) plus solved chrome (or the zoomed Tern pane alone when
+  zoomed), and sets `Split.ratio` for `SIZE` plus the subtree's chrome
+  (`0.1..=0.9`), falling back to `RATIO` when unmeasured (e.g. headless
+  Tern daemons or unfocused unsized Tern windows). Leaves `tab.zoomed`
+  unchanged.
 - `close`: reverse order (`SwapLayout` first — uncovering parked `covers`
-  panes, rebinding/landing PiPs, removing sheets or sole-leaf tabs,
-  updating `tab.focus` and `active`/`recent`, omitting `reveal` — then
-  idempotent `Request::Kill` if live). Exits 0 when already absent from
-  both `Structure` and `Inspect.panes`.
-- `report_layout`: an area `tab_<id>` per Tern tab across all spaces,
-  including non-terminal leaves as foreign panes; zoomed tabs place
+  panes, rebinding/landing Tern PiPs, removing sheets or sole-leaf Tern
+  tabs, updating `tab.focus` and `active`/`recent`, omitting `reveal` —
+  then idempotent `Request::Kill` if live). Exits 0 when already absent
+  from both `Structure` and `Inspect.panes`.
+- `report_layout`: an area `tab_<id>` per Tern tab across all Tern spaces,
+  including non-terminal leaves as foreign panes; zoomed Tern tabs place
   `tab.focused_leaf()` alone at `[0, 0, 1, 1]` and hidden leaves in
-  `tab_<id>~hidden`; PiPs and Workplane sheets get own single-pane areas
-  (`pip_<pane>`, `sheet_<pane>`). Solves constant per-pane chrome by least
-  squares from the active unzoomed tab's measured panes when shares differ
-  by `>= 0.25` (bounded `0..=12` cols, `0..=8` rows, split evenly with odd
-  cell right/top), else `[0, 0, 0, 0]`. `focus` is the active tab's
-  `tab.focus`.
+  `tab_<id>~hidden`; Tern PiPs and Workplane sheets get own single-pane
+  areas (`pip_<pane>`, `sheet_<pane>`). Solves constant per-pane chrome by
+  least squares from the active unzoomed Tern tab's measured Tern panes
+  when shares differ by `>= 0.25` (bounded `0..=12` cols, `0..=8` rows,
+  split evenly with odd cell right/top), else `[0, 0, 0, 0]`. `focus` is
+  the active Tern tab's `tab.focus`.
 - `focus`: CAS `SwapLayout` locating `TERMINAL` in `root`, `pips` or
-  `sheets`, setting `tab.focus`, unstashing/raising a PiP, unzooming if
-  `zoom_target()` changed, updating sorted `recent`, setting `space`,
-  `active`, and `reveal: Some(TERMINAL)`.
-- `focus_direction`: computes `COUNT` steps locally on the active tab's
-  split-tree rects using Tern's `Node::neighbor_by` geometry (`EPS =
+  `sheets`, setting `tab.focus`, unstashing and raising a Tern PiP above
+  its siblings, unzooming if `zoom_target()` changed, updating sorted
+  `recent`, setting `space`, `active`, and `reveal: Some(TERMINAL)`.
+- `focus_direction`: computes `COUNT` steps locally on the active Tern
+  tab's split-tree rects using Tern's `Node::neighbor_by` geometry (`EPS =
   1e-4`, largest perpendicular overlap → smallest center distance → first
-  in reading order), stopping at tab edges, stepping from a PiP via its
-  owner, and moving & unzooming from a zoomed tab; commits one `SwapLayout`
-  with `reveal` only if focus moved.
+  in reading order), stopping at Tern tab edges, stepping from a Tern PiP
+  via its owner, and moving & unzooming from a zoomed Tern tab; commits one
+  `SwapLayout` with `reveal` only if focus moved.
 - `events`: subscribes (`PANE_SPAWNED | PANE_RESIZED | PANE_CLOSED |
   PANE_EXITED | LAYOUT_CHANGED`) before initial `Inspect`, prints the
   initial focus line, filters cross-window noise via `Inspect.revision`
-  and per-window tracked panes (including panes removed by `LayoutChanged`
-  just before `PaneClosed` arrives), prints `{"closed":"<id>"}` (with
-  `"focus"` on the same line if changed), `{"focus":"<id>"}`, or a bare
-  line, and exits 1 (never 69) on EOF or error after startup.
+  and per-window tracked panes, emits `{"closed":"<id>"}` (with `"focus"`
+  on the same line when `LayoutChanged` sees a non-parked Tern pane removed
+  from `Structure`, suppressing the trailing `PaneClosed` duplicate),
+  `{"focus":"<id>"}`, or a bare line, and exits 1 (never 69) on EOF or
+  error after startup.
 
 No `open_float`: Tern PiPs snap to four corners of an owner leaf and grow
 1.5× on focus, so float groups are drawn in window panes instead.

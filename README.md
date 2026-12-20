@@ -398,7 +398,7 @@ and focuses them: a terminal provider, a layout provider, or both. A daemon
 has at most one at a time, chosen by a self-attach, as `neopane` and
 `neopane attach` are: by your config, or without one, tmux in a tmux pane,
 herdr in a herdr pane, zellij in a zellij pane, the Herdr app in a Herdr app
-pane, Rex in a Rex block and none elsewhere.
+pane, Tern in a Tern pane, Rex in a Rex block and none elsewhere.
 
 The daemon keeps its pane provider while a terminal in its reach is attached
 or on its way, and drops it otherwise, as when the last of them closes; one
@@ -562,21 +562,21 @@ unzoomed. Sizes are set as the app's weights, in the first tab page.
 
 ### Tern
 
-[Tern](https://stencil.so/tern)'s pane provider is built in too, speaking
-Tern's session daemon socket (`TERN_PANE_SOCKET`) directly for one Tern window
+[Tern](https://stencil.so/tern)'s pane provider is built in too, speaking the
+Tern daemon's socket (`TERN_PANE_SOCKET`) directly for one Tern window
 (`TERN_WINDOW_KEY`), with no `tern` CLI needed
 ([ADR 0022](docs/adr/0022-terns-pane-provider-speaks-its-daemons-socket-for-one-tern-window.md)).
 An attach chooses it when `TERM_PROGRAM` is `tern`, `TERN_PANE` and
 `TERN_PANE_SOCKET` are set, and `TERN_WINDOW_KEY` is present (empty string for
-the first window). It needs Tern 1.0.0 (protocol level 87) or newer. Each
+the first Tern window). It needs Tern 1.0.0 (protocol level 87) or newer. Each
 window gets a Tern pane of its own split beside the one it came from, running
 the attach directly with no shell, and each tab page after the first gets a
-Tern tab in the same space. Panes move and resize as Neovim lays its windows
-out, zoomed tabs report hidden panes separately, and focus follows Neovim both
-ways through daemon event subscriptions. Float groups are drawn in panes
-rather than corner-snapped Tern PiPs. `neopane provider show tern` prints its
-table, which `neopane.builtin.tern()` returns for your config to change
-([docs/config.md](docs/config.md#tern)).
+Tern tab in the same Tern space. Tern panes move and resize as Neovim lays its
+windows out, zoomed Tern tabs report hidden panes separately, and focus follows
+Neovim both ways through Tern daemon event subscriptions. Float groups are
+drawn in window panes rather than corner-snapped Tern PiPs. `neopane provider
+show tern` prints its table, which `neopane.builtin.tern()` returns for your
+config to change ([docs/config.md](docs/config.md#tern)).
 
 ### Your own
 

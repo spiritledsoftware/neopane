@@ -127,8 +127,9 @@ impl BuiltinTable {
     /// Its context variables and find variables: none of tmux's, as `TMUX`
     /// leaks into terminals tmux doesn't run, so its `find` proves a pane
     /// by its tty alone; herdr's server, by its socket, zellij's session,
-    /// and the Herdr app's hc core, by its socket, with the app's home; and
-    /// the pane or terminal each one's `find` checks.
+    /// the Herdr app's hc core, by its socket, with the app's home, and
+    /// Tern's daemon socket with its Tern window key; and the pane or
+    /// terminal each one's `find` checks.
     pub fn vars(self) -> (&'static [&'static str], &'static [&'static str]) {
         match self {
             BuiltinTable::Tmux => (&[], &[]),

@@ -5,6 +5,8 @@
 //! fields we own keeps every unknown field intact across future Tern
 //! releases.
 
+use std::collections::HashSet;
+
 use serde_json::{Value, json};
 
 /// Tern's split ratio bounds (`layout.rs: MIN_RATIO = 0.1`).
@@ -497,18 +499,19 @@ fn set_split_ratio_node(node: &mut Value, split_id: u64, ratio: f64) -> bool {
             .is_some_and(|b| set_split_ratio_node(b, split_id, ratio))
 }
 
-/// Inserts `new_pane` beside `origin` in `dir` with split id `split_id` and
-/// ratio `ratio` (the new pane's share, clamped `0.1..=0.9`), clears
-/// `tab.zoomed`, appends `SavedPane`, and clears `reveal`.
-pub(super) fn split_beside(
-    structure: &mut Value,
-    origin: u64,
-    new_pane: u64,
-    split_id: u64,
-    dir: Dir,
-    ratio: f64,
-    cwd: &str,
-) -> Result<(), String> {
+/// Parameters for splicing a pane beside an origin leaf.
+pub(super) struct SplitPlacement {
+    pub origin: u64,
+    pub pane: u64,
+    pub split_id: u64,
+    pub dir: Dir,
+    pub ratio: f64,
+}
+
+/// Validates that `origin` is a splittable tiled leaf in `structure` (not
+/// indivisible, in a tab's `root`, and splitting it stays within
+/// [`MAX_DEPTH`]), returning its tab index.
+pub(super) fn check_splittable(structure: &Value, origin: u64) -> Result<usize, String> {
     if is_indivisible(structure, origin) {
         return Err(format!("Tern pane {origin} is indivisible"));
     }
@@ -524,21 +527,78 @@ pub(super) fn split_beside(
             "splitting Tern pane {origin} would exceed depth {MAX_DEPTH}"
         ));
     }
-    let a_ratio = split_a_ratio(dir, ratio);
+    Ok(tab_idx)
+}
+
+/// Collects every pane id referenced in any Tern tab's `root`, `pips`, or
+/// `sheets`.
+pub(super) fn collect_structure_panes(structure: &Value, out: &mut HashSet<u64>) {
+    let Some(tabs) = structure.get("tabs").and_then(Value::as_array) else {
+        return;
+    };
+    let mut leaves = Vec::new();
+    for tab in tabs {
+        if let Some(root) = tab.get("root") {
+            leaves.clear();
+            collect_leaves(root, &mut leaves);
+            out.extend(leaves.iter().copied());
+        }
+        for p in tab_pips(tab) {
+            if let Some(id) = p["pane"].as_u64() {
+                out.insert(id);
+            }
+        }
+        for s in tab_sheets(tab) {
+            if let Some(id) = s["pane"].as_u64() {
+                out.insert(id);
+            }
+        }
+    }
+}
+
+/// Whether `pane` is currently parked in any Tern space's `park`.
+pub(super) fn is_parked(structure: &Value, pane: u64) -> bool {
+    let Some(spaces) = structure.get("spaces").and_then(Value::as_array) else {
+        return false;
+    };
+    spaces.iter().any(|space| {
+        let Some(park) = space.get("park").and_then(Value::as_object) else {
+            return false;
+        };
+        ["quiet", "calling"].iter().any(|key| {
+            park.get(*key)
+                .and_then(Value::as_array)
+                .is_some_and(|a| a.iter().any(|v| v.as_u64() == Some(pane)))
+        })
+    })
+}
+
+/// Inserts `place.pane` beside `place.origin`, clears `tab.zoomed`,
+/// appends `SavedPane`, and clears `reveal`.
+pub(super) fn split_beside(
+    structure: &mut Value,
+    place: &SplitPlacement,
+    cwd: &str,
+) -> Result<(), String> {
+    let tab_idx = check_splittable(structure, place.origin)?;
+    let a_ratio = split_a_ratio(place.dir, place.ratio);
     let tab = &mut structure["tabs"][tab_idx];
-    let ok = splice_leaf(&mut tab["root"], origin, new_pane, split_id, dir, a_ratio);
+    let ok = splice_leaf(&mut tab["root"], place, a_ratio);
     if !ok {
-        return Err(format!("Tern pane {origin} not found in split tree"));
+        return Err(format!(
+            "Tern pane {} not found in split tree",
+            place.origin
+        ));
     }
     tab["zoomed"] = json!(false);
-    push_saved_pane(structure, new_pane, cwd);
+    push_saved_pane(structure, place.pane, cwd);
     clear_reveal(structure);
     Ok(())
 }
 
-/// Opens a new tab right after `origin`'s tab in `origin`'s space holding
-/// `new_pane`, keeping `active`, `space`, and zoom unchanged, and clears
-/// `reveal`.
+/// Opens a new tab right after `origin`'s tab in `origin`'s Tern space
+/// holding `new_pane`, keeping `active`, `space`, and zoom unchanged, and
+/// clears `reveal`.
 pub(super) fn open_tab_after(
     structure: &mut Value,
     origin: u64,
@@ -552,8 +612,7 @@ pub(super) fn open_tab_after(
     let space = structure["tabs"][tab_idx]["space"]
         .as_u64()
         .ok_or("Tern tab has no space id")?;
-    let limits = structure["tabs"][tab_idx].get("limits").cloned();
-    let mut tab = json!({
+    let tab = json!({
         "id": new_tab,
         "space": space,
         "name": Value::Null,
@@ -561,12 +620,6 @@ pub(super) fn open_tab_after(
         "focus": new_pane,
         "zoomed": false,
     });
-    if let Some(limits) = limits
-        && !limits.is_null()
-        && let Some(obj) = tab.as_object_mut()
-    {
-        obj.insert("limits".into(), limits);
-    }
     let tabs = structure
         .get_mut("tabs")
         .and_then(Value::as_array_mut)
@@ -577,48 +630,26 @@ pub(super) fn open_tab_after(
     Ok(())
 }
 
-/// Moves tiled pane `terminal` beside tiled pane `origin` in `dir` with
-/// `ratio` (new share for `terminal`, clamped `0.1..=0.9`), within one tab
-/// or across tabs, preserving `terminal`'s id and clearing `reveal`.
-pub(super) fn move_beside(
-    structure: &mut Value,
-    terminal: u64,
-    origin: u64,
-    split_id: u64,
-    dir: Dir,
-    ratio: f64,
-) -> Result<(), String> {
+/// Moves tiled pane `place.pane` beside tiled pane `place.origin`, within
+/// one Tern tab or across Tern tabs, preserving its pane id (and its focus
+/// when moving within the same tab) and clearing `reveal`.
+pub(super) fn move_beside(structure: &mut Value, place: &SplitPlacement) -> Result<(), String> {
+    let (terminal, origin) = (place.pane, place.origin);
     if terminal == origin {
         return Err(format!("TERMINAL and ORIGIN are both {terminal}"));
     }
     if is_indivisible(structure, terminal) {
         return Err(format!("Tern pane {terminal} is indivisible"));
     }
-    if is_indivisible(structure, origin) {
-        return Err(format!("Tern pane {origin} is indivisible"));
-    }
     let Some((src_idx, PaneKind::Leaf)) = find_pane(structure, terminal) else {
         return Err(format!(
             "Tern pane {terminal} isn't a tiled pane in any Tern tab"
         ));
     };
-    let Some((dst_idx, PaneKind::Leaf)) = find_pane(structure, origin) else {
-        return Err(format!(
-            "Tern pane {origin} isn't a tiled pane in any Tern tab"
-        ));
-    };
+    let dst_idx = check_splittable(structure, origin)?;
 
-    // Check target depth before mutating (moving within the same tab can
-    // only keep or reduce origin's depth, so checking pre-detach is safe).
-    let dst_depth = node_depth(&structure["tabs"][dst_idx]["root"], origin)
-        .ok_or_else(|| format!("Tern pane {origin} isn't in its tab's split tree"))?;
-    if dst_depth + 1 > MAX_DEPTH {
-        return Err(format!(
-            "placing beside Tern pane {origin} would exceed depth {MAX_DEPTH}"
-        ));
-    }
-
-    // Detach `terminal` from `src_idx`.
+    let same_tab = src_idx == dst_idx;
+    let keep_focus = same_tab && structure["tabs"][src_idx]["focus"].as_u64() == Some(terminal);
     let dst_tab_id = structure["tabs"][dst_idx]["id"]
         .as_u64()
         .ok_or("destination Tern tab has no id")?;
@@ -632,10 +663,13 @@ pub(super) fn move_beside(
                 .position(|t| t["id"].as_u64() == Some(dst_tab_id))
         })
         .ok_or("destination Tern tab disappeared")?;
-    let a_ratio = split_a_ratio(dir, ratio);
+    let a_ratio = split_a_ratio(place.dir, place.ratio);
     let tab = &mut structure["tabs"][dst_idx];
-    if !splice_leaf(&mut tab["root"], origin, terminal, split_id, dir, a_ratio) {
+    if !splice_leaf(&mut tab["root"], place, a_ratio) {
         return Err(format!("Tern pane {origin} not found in split tree"));
+    }
+    if keep_focus {
+        tab["focus"] = json!(terminal);
     }
     tab["zoomed"] = json!(false);
     clear_reveal(structure);
@@ -705,10 +739,10 @@ pub(super) fn close_pane(structure: &mut Value, pane: u64) -> Result<bool, Strin
 }
 
 /// Focuses `pane` inside `structure` (matching Tern's `Script::focus`):
-/// sets `tab.focus`, unstashes + raises PiP if needed, clears `tab.zoomed`
-/// if `zoom_target()` changed, updates `recent`, sets `space`, `active`,
-/// and `reveal: Some(pane)`.
-pub(super) fn focus_pane(structure: &mut Value, pane: u64, raise_id: u64) -> Result<(), String> {
+/// sets `tab.focus`, unstashes + raises PiP above siblings if needed,
+/// clears `tab.zoomed` if `zoom_target()` changed, updates `recent`, sets
+/// `space`, `active`, and `reveal: Some(pane)`.
+pub(super) fn focus_pane(structure: &mut Value, pane: u64) -> Result<(), String> {
     let Some((tab_idx, kind)) = find_pane(structure, pane) else {
         return Err(format!("Tern pane {pane} isn't in any Tern tab"));
     };
@@ -719,12 +753,18 @@ pub(super) fn focus_pane(structure: &mut Value, pane: u64, raise_id: u64) -> Res
 
     if kind == PaneKind::Pip
         && let Some(pips) = tab.get_mut("pips").and_then(Value::as_array_mut)
-        && let Some(pip) = pips.iter_mut().find(|p| p["pane"].as_u64() == Some(pane))
-        && let Some(obj) = pip.as_object_mut()
     {
-        obj.remove("stashed");
-        if raise_id > 0 {
-            obj.insert("raised".into(), json!(raise_id));
+        let next_raised = pips
+            .iter()
+            .filter_map(|p| p["raised"].as_u64())
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        if let Some(pip) = pips.iter_mut().find(|p| p["pane"].as_u64() == Some(pane))
+            && let Some(obj) = pip.as_object_mut()
+        {
+            obj.remove("stashed");
+            obj.insert("raised".into(), json!(next_raised));
         }
     }
 
@@ -821,9 +861,8 @@ fn land_front_pip(tab: &mut Value, gone: u64) -> bool {
     true
 }
 
-/// Removes tab `tab_idx`, cleans `recent`, and repairs `active` to the next
-/// (else previous) tab in the same space, else `fallback_active`, else
-/// `None`.
+/// Removes tab `tab_idx`, cleans `recent`, and repairs `active` (and
+/// `space` if falling back to a tab in another Tern space).
 fn drop_tab(structure: &mut Value, tab_idx: usize, fallback_active: Option<u64>) {
     let active_id = structure["active"].as_u64();
     let Some(tabs) = structure.get_mut("tabs").and_then(Value::as_array_mut) else {
@@ -842,7 +881,13 @@ fn drop_tab(structure: &mut Value, tab_idx: usize, fallback_active: Option<u64>)
             .rev()
             .find(|t| t["space"].as_u64() == space)
             .and_then(|t| t["id"].as_u64());
-        Some(same_space_next.or(same_space_prev).or(fallback_active))
+        let chosen = same_space_next.or(same_space_prev).or(fallback_active);
+        let chosen_space = chosen.and_then(|id| {
+            tabs.iter()
+                .find(|t| t["id"].as_u64() == Some(id))
+                .and_then(|t| t["space"].as_u64())
+        });
+        Some((chosen, chosen_space))
     } else {
         None
     };
@@ -856,11 +901,14 @@ fn drop_tab(structure: &mut Value, tab_idx: usize, fallback_active: Option<u64>)
                 != Some(tab_id)
         });
     }
-    if let Some(active) = next_active {
+    if let Some((active, next_space)) = next_active {
         structure["active"] = match active {
             Some(id) => json!(id),
             None => Value::Null,
         };
+        if let Some(s) = next_space {
+            structure["space"] = json!(s);
+        }
     }
 }
 
@@ -953,24 +1001,23 @@ fn rebind_pips(tab: &mut Value, from: u64, to: u64) {
     }
 }
 
-fn splice_leaf(
-    node: &mut Value,
-    target: u64,
-    inserted: u64,
-    split_id: u64,
-    dir: Dir,
-    a_ratio: f64,
-) -> bool {
-    if node.get("Leaf").and_then(Value::as_u64) == Some(target) {
-        let (a, b) = if dir.before() {
-            (json!({ "Leaf": inserted }), json!({ "Leaf": target }))
+fn splice_leaf(node: &mut Value, place: &SplitPlacement, a_ratio: f64) -> bool {
+    if node.get("Leaf").and_then(Value::as_u64) == Some(place.origin) {
+        let (a, b) = if place.dir.before() {
+            (
+                json!({ "Leaf": place.pane }),
+                json!({ "Leaf": place.origin }),
+            )
         } else {
-            (json!({ "Leaf": target }), json!({ "Leaf": inserted }))
+            (
+                json!({ "Leaf": place.origin }),
+                json!({ "Leaf": place.pane }),
+            )
         };
         *node = json!({
             "Split": {
-                "id": split_id,
-                "axis": dir.axis().as_str(),
+                "id": place.split_id,
+                "axis": place.dir.axis().as_str(),
                 "ratio": a_ratio,
                 "a": a,
                 "b": b,
@@ -979,8 +1026,8 @@ fn splice_leaf(
         return true;
     }
     if let Some(split) = node.get_mut("Split") {
-        return splice_leaf(&mut split["a"], target, inserted, split_id, dir, a_ratio)
-            || splice_leaf(&mut split["b"], target, inserted, split_id, dir, a_ratio);
+        return splice_leaf(&mut split["a"], place, a_ratio)
+            || splice_leaf(&mut split["b"], place, a_ratio);
     }
     false
 }
@@ -1143,7 +1190,18 @@ mod tests {
     #[test]
     fn split_and_close_preserve_unknown_fields_and_clear_reveal() {
         let mut s = sample_structure();
-        split_beside(&mut s, 100, 103, 22, Dir::Left, 0.3, "/tmp").unwrap();
+        split_beside(
+            &mut s,
+            &SplitPlacement {
+                origin: 100,
+                pane: 103,
+                split_id: 22,
+                dir: Dir::Left,
+                ratio: 0.3,
+            },
+            "/tmp",
+        )
+        .unwrap();
         assert!(s.get("reveal").is_none());
         assert_eq!(s["future_top"]["nested"], 1);
         assert_eq!(s["spaces"][0]["extra_space"], true);
@@ -1226,7 +1284,20 @@ mod tests {
             "active": 10,
             "panes": [{ "id": 1, "cwd": "/tmp", "command": null }]
         });
-        assert!(split_beside(&mut s, 1, 999, 998, Dir::Right, 0.5, "/tmp").is_err());
+        assert!(
+            split_beside(
+                &mut s,
+                &SplitPlacement {
+                    origin: 1,
+                    pane: 999,
+                    split_id: 998,
+                    dir: Dir::Right,
+                    ratio: 0.5,
+                },
+                "/tmp",
+            )
+            .is_err()
+        );
 
         let mut wp = json!({
             "spaces": [{ "id": 1, "name": "Main" }],
@@ -1235,6 +1306,63 @@ mod tests {
             "active": 10,
             "panes": [{ "id": 1, "cwd": "/tmp", "command": null, "workplane": { "pan": [0, 0] } }]
         });
-        assert!(split_beside(&mut wp, 1, 2, 3, Dir::Right, 0.5, "/tmp").is_err());
+        assert!(
+            split_beside(
+                &mut wp,
+                &SplitPlacement {
+                    origin: 1,
+                    pane: 2,
+                    split_id: 3,
+                    dir: Dir::Right,
+                    ratio: 0.5,
+                },
+                "/tmp",
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn move_beside_within_tab_keeps_focus_and_cross_space_drop_syncs_space() {
+        let mut s = sample_structure();
+        move_beside(
+            &mut s,
+            &SplitPlacement {
+                origin: 101,
+                pane: 100,
+                split_id: 99,
+                dir: Dir::Down,
+                ratio: 0.5,
+            },
+        )
+        .unwrap();
+        assert_eq!(s["tabs"][0]["focus"], 100);
+
+        let mut cross = json!({
+            "spaces": [{ "id": 1, "name": "A" }, { "id": 2, "name": "B" }],
+            "space": 1,
+            "tabs": [
+                { "id": 10, "space": 1, "name": null, "root": { "Leaf": 100 }, "focus": 100, "zoomed": false },
+                { "id": 20, "space": 2, "name": null, "root": { "Leaf": 200 }, "focus": 200, "zoomed": false }
+            ],
+            "active": 10,
+            "panes": [
+                { "id": 100, "cwd": "/tmp", "command": null },
+                { "id": 200, "cwd": "/tmp", "command": null }
+            ]
+        });
+        move_beside(
+            &mut cross,
+            &SplitPlacement {
+                origin: 200,
+                pane: 100,
+                split_id: 99,
+                dir: Dir::Right,
+                ratio: 0.5,
+            },
+        )
+        .unwrap();
+        assert_eq!(cross["active"], 20);
+        assert_eq!(cross["space"], 2);
     }
 }

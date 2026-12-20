@@ -9,7 +9,7 @@
 pub(super) const PROTOCOL: u32 = 87;
 
 /// `ClientKind::CLIENT_KIND_CLI`.
-pub(super) const CLIENT_KIND_CLI: u64 = 2;
+const CLIENT_KIND_CLI: u64 = 2;
 
 /// `Subscribe.events` bitmask: `PANE_SPAWNED | PANE_RESIZED | PANE_CLOSED |
 /// PANE_EXITED | LAYOUT_CHANGED`.
@@ -136,7 +136,6 @@ pub(super) struct Inspect {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ProcessReply {
     pub id: u64,
-    pub pane: u64,
     pub child_pid: Option<u32>,
 }
 
@@ -145,7 +144,6 @@ pub(super) struct ProcessReply {
 pub(super) struct LayoutSwapped {
     pub id: u64,
     pub swapped: bool,
-    pub revision: u64,
 }
 
 /// An event carried in `Reply.Event`.
@@ -154,7 +152,7 @@ pub(super) enum Event {
     PaneSpawned { pane: u64 },
     PaneResized { pane: u64 },
     PaneClosed { pane: u64 },
-    PaneExited { pane: u64, status: i32 },
+    PaneExited { pane: u64 },
     LayoutChanged,
     Other,
 }
@@ -210,7 +208,7 @@ fn decode_welcome(bytes: &[u8]) -> Result<Welcome, String> {
         match (field, wire) {
             (1, WIRE_VARINT) => out.ids = r.varint()?,
             (6, WIRE_LEN) => out.build = Some(r.string()?),
-            (7, WIRE_VARINT) => out.version = r.varint()? as u32,
+            (7, WIRE_VARINT) => out.version = r.u32()?,
             _ => r.skip(wire)?,
         }
     }
@@ -266,11 +264,11 @@ fn decode_pane_info(bytes: &[u8]) -> Result<PaneInfo, String> {
         let (field, wire) = r.tag()?;
         match (field, wire) {
             (1, WIRE_VARINT) => out.pane = r.varint()?,
-            (5, WIRE_VARINT) => out.cols = r.varint()? as u32,
-            (6, WIRE_VARINT) => out.rows = r.varint()? as u32,
-            (7, WIRE_VARINT) => out.width = r.varint()? as u32,
-            (8, WIRE_VARINT) => out.height = r.varint()? as u32,
-            (9, WIRE_VARINT) => out.exited = Some(unzigzag32(r.varint()?)),
+            (5, WIRE_VARINT) => out.cols = r.u32()?,
+            (6, WIRE_VARINT) => out.rows = r.u32()?,
+            (7, WIRE_VARINT) => out.width = r.u32()?,
+            (8, WIRE_VARINT) => out.height = r.u32()?,
+            (9, WIRE_VARINT) => out.exited = Some(unzigzag32(r.u32()?)),
             _ => r.skip(wire)?,
         }
     }
@@ -281,14 +279,12 @@ fn decode_process(bytes: &[u8]) -> Result<ProcessReply, String> {
     let mut r = Reader::new(bytes);
     let mut out = ProcessReply {
         id: 0,
-        pane: 0,
         child_pid: None,
     };
     while !r.eof() {
         let (field, wire) = r.tag()?;
         match (field, wire) {
             (1, WIRE_VARINT) => out.id = r.varint()?,
-            (2, WIRE_VARINT) => out.pane = r.varint()?,
             (3, WIRE_LEN) => {
                 let pid = decode_proc_pid(r.bytes()?)?;
                 if pid > 0 {
@@ -307,7 +303,7 @@ fn decode_proc_pid(bytes: &[u8]) -> Result<u32, String> {
     while !r.eof() {
         let (field, wire) = r.tag()?;
         match (field, wire) {
-            (1, WIRE_VARINT) => pid = r.varint()? as u32,
+            (1, WIRE_VARINT) => pid = r.u32()?,
             _ => r.skip(wire)?,
         }
     }
@@ -333,14 +329,12 @@ fn decode_layout_swapped(bytes: &[u8]) -> Result<LayoutSwapped, String> {
     let mut out = LayoutSwapped {
         id: 0,
         swapped: false,
-        revision: 0,
     };
     while !r.eof() {
         let (field, wire) = r.tag()?;
         match (field, wire) {
             (1, WIRE_VARINT) => out.id = r.varint()?,
             (2, WIRE_VARINT) => out.swapped = r.varint()? != 0,
-            (3, WIRE_VARINT) => out.revision = r.varint()?,
             _ => r.skip(wire)?,
         }
     }
@@ -356,21 +350,22 @@ fn decode_event(bytes: &[u8]) -> Result<Event, String> {
             (3, WIRE_LEN) => {
                 out = Event::PaneSpawned {
                     pane: decode_pane_field(r.bytes()?)?,
-                }
+                };
             }
             (4, WIRE_LEN) => {
                 out = Event::PaneResized {
                     pane: decode_pane_field(r.bytes()?)?,
-                }
+                };
             }
             (5, WIRE_LEN) => {
                 out = Event::PaneClosed {
                     pane: decode_pane_field(r.bytes()?)?,
-                }
+                };
             }
             (6, WIRE_LEN) => {
-                let (pane, status) = decode_pane_exited(r.bytes()?)?;
-                out = Event::PaneExited { pane, status };
+                out = Event::PaneExited {
+                    pane: decode_pane_field(r.bytes()?)?,
+                };
             }
             (7, WIRE_LEN) => {
                 let _ = r.bytes()?;
@@ -395,22 +390,7 @@ fn decode_pane_field(bytes: &[u8]) -> Result<u64, String> {
     Ok(pane)
 }
 
-fn decode_pane_exited(bytes: &[u8]) -> Result<(u64, i32), String> {
-    let mut r = Reader::new(bytes);
-    let (mut pane, mut status) = (0, 0);
-    while !r.eof() {
-        let (field, wire) = r.tag()?;
-        match (field, wire) {
-            (1, WIRE_VARINT) => pane = r.varint()?,
-            (2, WIRE_VARINT) => status = unzigzag32(r.varint()?),
-            _ => r.skip(wire)?,
-        }
-    }
-    Ok((pane, status))
-}
-
-fn unzigzag32(n: u64) -> i32 {
-    let n = n as u32;
+fn unzigzag32(n: u32) -> i32 {
     ((n >> 1) as i32) ^ -((n & 1) as i32)
 }
 
@@ -471,6 +451,10 @@ impl<'a> Reader<'a> {
             return Err("protobuf field number 0".into());
         }
         Ok((field, key & 0x7))
+    }
+
+    fn u32(&mut self) -> Result<u32, String> {
+        u32::try_from(self.varint()?).map_err(|_| "protobuf u32 overflow".into())
     }
 
     fn varint(&mut self) -> Result<u64, String> {
@@ -615,7 +599,7 @@ mod tests {
         // outer tag = (74 << 3) | 2 = 594 -> varint [0xd2, 0x04]
         assert_eq!(&swap[..2], &[0xd2, 0x04]);
 
-        let args = vec!["attach".into(), "--pane".into(), "1-abc".into()];
+        let args = ["attach".into(), "--pane".into(), "1-abc".into()];
         let spawn = encode_spawn(&Spawn {
             pane: 100,
             cwd: "/tmp",

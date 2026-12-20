@@ -13,6 +13,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
+use super::Failure;
 use super::proto::{
     self, Event, Inspect, LayoutSwapped, PROTOCOL, ProcessReply, Reply, Spawn, Welcome,
 };
@@ -24,7 +25,7 @@ use crate::util::seconds;
 /// cap, bounded further here since a layout inspect never needs 256 MiB).
 const MAX_FRAME: usize = 32 << 20;
 
-/// Connected `ClientKind::Cli` session to a Tern daemon for one window key.
+/// Connected `ClientKind::Cli` client to a Tern daemon for one Tern window.
 pub(super) struct Daemon {
     socket: Vec<u8>,
     window: String,
@@ -42,7 +43,7 @@ pub(super) struct Daemon {
 
 impl Daemon {
     /// Connects to the Tern daemon at `socket` for `window`, exchanges
-    /// `Hello`/`Welcome`, and returns the session; or why it failed.
+    /// `Hello`/`Welcome`, and returns the connection; or why it failed.
     pub(super) fn connect(socket: &[u8], window: &str, time: Duration) -> Result<Daemon, String> {
         let due = Instant::now() + time;
         let shown = String::from_utf8_lossy(socket);
@@ -77,6 +78,17 @@ impl Daemon {
                 _ => {}
             }
         }
+    }
+
+    /// Connects using the choosing attach's `TERN_PANE_SOCKET` and
+    /// `TERN_WINDOW_KEY`, enforcing protocol level `>= 87` (exiting 69 if
+    /// below).
+    pub(super) fn ready(given: &Given, time: Duration) -> Result<Daemon, Failure> {
+        let daemon = Daemon::of(given, time)?;
+        if let Some(why) = daemon.below_floor() {
+            return Err(Failure::Unsupported(why));
+        }
+        Ok(daemon)
     }
 
     /// Connects using the choosing attach's `TERN_PANE_SOCKET` and
@@ -223,7 +235,7 @@ impl Daemon {
     }
 
     /// Returns the next buffered or incoming event, blocking without a
-    /// deadline while waiting for the daemon.
+    /// deadline while waiting for the Tern daemon.
     pub(super) fn next_event(&mut self) -> Result<Event, String> {
         if let Some(ev) = self.queued_events.pop_front() {
             return Ok(ev);
@@ -235,6 +247,11 @@ impl Daemon {
                 _ => {}
             }
         }
+    }
+
+    /// Peeks at the next buffered event without removing it.
+    pub(super) fn peek_event(&self) -> Option<&Event> {
+        self.queued_events.front()
     }
 
     /// Pops any event already buffered without blocking.
@@ -276,7 +293,7 @@ impl Daemon {
                     .map_err(|e| format!("waiting on the Tern daemon failed: {e}"))?;
                 if !ready {
                     return Err(format!(
-                        "the Tern daemon didn't answer within {}",
+                        "the Tern daemon didn't answer within {} s",
                         seconds(self.time)
                     ));
                 }

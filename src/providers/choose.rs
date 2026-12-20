@@ -5,7 +5,7 @@
 //! checked by the daemon (`by_config`). With no file, the built-in
 //! `<name>.default` chooses, run in the daemon itself (`config::default_of`):
 //! the one built-in the attach's environment names, tmux's, herdr's,
-//! zellij's or the Herdr app's table or Rex, else none; naming several, the
+//! zellij's, the Herdr app's or Tern's table or Rex, else none; naming several, the
 //! multiplexers' `inside` proofs decide, run on a thread of their own
 //! (`DefaultRun`). The hint `none` skips both.
 //!
