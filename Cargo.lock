@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "neopane"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "base64",
  "ghostty-vt",
