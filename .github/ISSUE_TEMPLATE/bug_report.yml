@@ -38,6 +38,7 @@ body:
         - zellij
         - herdr
         - Herdr app
+        - Tern
         - None (plain terminal)
         - A custom provider from my config
         - Not sure

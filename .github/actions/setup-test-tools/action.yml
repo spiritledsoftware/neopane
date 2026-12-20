@@ -1,5 +1,5 @@
 name: Setup CI test tools
-description: Install and cache pinned Neovim, zellij, herdr, hc, and tmux for tests
+description: Install and cache pinned Neovim, zellij, herdr, hc, tern, and tmux for tests
 
 runs:
   using: composite
@@ -11,7 +11,7 @@ runs:
       uses: actions/cache@v6
       with:
         path: /tmp/neopane-ci-tools
-        key: ci-tools-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-nvim.sh', 'scripts/install-zellij.sh', 'scripts/install-herdr.sh', 'scripts/install-hc.sh', '.github/actions/setup-test-tools/action.yml') }}
+        key: ci-tools-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-nvim.sh', 'scripts/install-zellij.sh', 'scripts/install-herdr.sh', 'scripts/install-hc.sh', 'scripts/install-tern.sh', '.github/actions/setup-test-tools/action.yml') }}
 
     - name: Install pinned test tools
       if: steps.tools-cache.outputs.cache-hit != 'true'
@@ -28,9 +28,10 @@ runs:
         scripts/install-zellij.sh "$dir/zellij" >"$logs/zellij.log" 2>&1 & p_zellij=$!
         scripts/install-herdr.sh  "$dir/herdr"  >"$logs/herdr.log"  2>&1 & p_herdr=$!
         scripts/install-hc.sh     "$dir/hc"     >"$logs/hc.log"     2>&1 & p_hc=$!
+        scripts/install-tern.sh   "$dir/tern"   >"$logs/tern.log"   2>&1 & p_tern=$!
 
         rc=0
-        for item in "nvim:$p_nvim" "zellij:$p_zellij" "herdr:$p_herdr" "hc:$p_hc"; do
+        for item in "nvim:$p_nvim" "zellij:$p_zellij" "herdr:$p_herdr" "hc:$p_hc" "tern:$p_tern"; do
           name=${item%%:*}
           pid=${item#*:}
           if ! wait "$pid"; then
@@ -112,16 +113,18 @@ runs:
           echo "$dir/zellij"
           echo "$dir/herdr"
           echo "$dir/hc"
+          echo "$dir/tern"
           if [ -d "$dir/tmux/bin" ]; then
             echo "$dir/tmux/bin"
           fi
         } >> "$GITHUB_PATH"
-        export PATH="$dir/nvim/bin:$dir/zellij:$dir/herdr:$dir/hc:$dir/tmux/bin:$PATH"
+        export PATH="$dir/nvim/bin:$dir/zellij:$dir/herdr:$dir/hc:$dir/tern:$dir/tmux/bin:$PATH"
         nvim_v=$(nvim --version)
         echo "${nvim_v%%$'\n'*}"
         zellij --version
         herdr --version
         hc --version
+        tern --version
         if [ -x "$dir/tmux/bin/tmux" ]; then
           tmux -V
         fi

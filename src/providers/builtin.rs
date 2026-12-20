@@ -18,7 +18,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
-use super::{herdr, herdr_app, tmux, zellij};
+use super::{herdr, herdr_app, tern, tmux, zellij};
 use crate::config::{Attach, BuiltinTable, Capability, Proof};
 use crate::name::{NAME, upper};
 
@@ -70,6 +70,7 @@ fn run(words: &[OsString], given: &Given) -> u8 {
         BuiltinTable::Herdr => herdr::run(cap, given),
         BuiltinTable::Zellij => zellij::run(cap, given),
         BuiltinTable::HerdrApp => herdr_app::run(cap, given),
+        BuiltinTable::Tern => tern::run(cap, given),
     }
 }
 
@@ -83,6 +84,7 @@ pub(crate) fn inside(table: BuiltinTable, attach: &Attach) -> Proof {
         BuiltinTable::Herdr => herdr::inside(attach),
         BuiltinTable::Zellij => zellij::inside(attach),
         BuiltinTable::HerdrApp => herdr_app::inside(attach),
+        BuiltinTable::Tern => tern::inside(attach),
     }
 }
 

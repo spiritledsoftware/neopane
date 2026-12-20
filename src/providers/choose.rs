@@ -147,8 +147,9 @@ pub(crate) fn by_proofs(
         Choice::None if defaulted.named.is_empty() => Chosen::None {
             why: "none of tmux's variables (TERM_PROGRAM=tmux, TMUX), herdr's \
                   (TERM_PROGRAM=herdr, HERDR_SOCKET_PATH), zellij's (ZELLIJ, ZELLIJ_PANE_ID), \
-                  the Herdr app's (HC_TERMINAL_ID, HC_TERMINAL_SOCKET) or Rex's (REX_SERVER \
-                  and REX_BLOCK or REX_SESSION) are set"
+                  the Herdr app's (HC_TERMINAL_ID, HC_TERMINAL_SOCKET), Tern's \
+                  (TERM_PROGRAM=tern, TERN_PANE, TERN_PANE_SOCKET, TERN_WINDOW_KEY) or Rex's \
+                  (REX_SERVER and REX_BLOCK or REX_SESSION) are set"
                 .into(),
         },
         Choice::None => Chosen::None {

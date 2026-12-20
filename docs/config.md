@@ -140,11 +140,11 @@ Also `require("neopane")`.
 
 | | |
 |---|---|
-| `neopane.default(attach)` | What the daemon chooses with no file (see [The default](#the-default)): tmux's, herdr's, zellij's or the Herdr app's table, as `neopane.builtin.tmux()`, `neopane.builtin.herdr()`, `neopane.builtin.zellij()` or `neopane.builtin.herdr_app()` returns it, `"rex"`, or nil. Ignores the hint, never raises |
+| `neopane.default(attach)` | What the daemon chooses with no file (see [The default](#the-default)): tmux's, herdr's, zellij's, the Herdr app's or Tern's table, as `neopane.builtin.tmux()`, `neopane.builtin.herdr()`, `neopane.builtin.zellij()`, `neopane.builtin.herdr_app()` or `neopane.builtin.tern()` returns it, `"rex"`, or nil. Ignores the hint, never raises |
 | `neopane.run(argv, opts)` | Runs a command without a shell and waits for it, at most `opts.timeout` seconds (1 by default, cut to the config's time left less 0.25 s). Returns `{ ok, code, stdout, stderr, error }`; raises only on bad arguments. `opts` also takes `cwd`, `env` (a string sets a variable, `false` removes it) and `stdin` |
 | `neopane.which(program)` | The absolute path of the first executable `program` on `PATH`, or nil; with a `/`, that path if it is executable. Runs nothing |
-| `neopane.builtin` | Functions that each return a fresh built-in table, to return as it is or copy and change: `tmux`, `herdr`, `zellij`, `herdr_app` (the Herdr app's, its table named `herdr-app`). They take no options, and raise on any |
-| `neopane.inside` | Functions `(attach) -> ok, why` that prove the attach's terminal is directly a multiplexer's own pane: `tmux`, `herdr` and `herdr_app`, asking the multiplexer within 0.5 s, and `zellij`, from the process table alone. They read `attach.env`, `attach.tty` and `attach.pid`, and never raise |
+| `neopane.builtin` | Functions that each return a fresh built-in table, to return as it is or copy and change: `tmux`, `herdr`, `zellij`, `herdr_app` (the Herdr app's, its table named `herdr-app`), `tern`. They take no options, and raise on any |
+| `neopane.inside` | Functions `(attach) -> ok, why` that prove the attach's terminal is directly a multiplexer's own pane: `tmux`, `herdr`, `herdr_app` and `tern`, asking the multiplexer within 0.5 s, and `zellij`, from the process table alone. They read `attach.env`, `attach.tty` and `attach.pid`, and never raise |
 | `neopane.os` | `"macos"` or `"linux"` |
 | `neopane.version` | The daemon's version |
 | `neopane.config_dir` | The absolute directory of the file that ran |
@@ -161,6 +161,9 @@ the environment only:
 - the Herdr app: `HC_TERMINAL_ID` and `HC_TERMINAL_SOCKET` are both set and
   not empty. Never `TERM_PROGRAM`: the app's terminals say `ghostty`, as
   plain Ghostty's do.
+- Tern: `TERM_PROGRAM` is `tern`, `TERN_PANE` and `TERN_PANE_SOCKET` are set
+  and not empty, and `TERN_WINDOW_KEY` is set (empty string allowed for the
+  first window).
 - Rex: `REX_SERVER` and either `REX_BLOCK` or `REX_SESSION` are set, even if
   empty.
 
@@ -168,8 +171,8 @@ Naming one, it chooses that one and runs nothing. A multiplexer's panes
 inherit the variables of whatever started its server, though: a tmux started
 in a Rex pane gives its panes Rex's variables, and a terminal started from a
 tmux shell has tmux's. Naming several, it asks each multiplexer's `inside`
-in turn, tmux's, herdr's, zellij's then the Herdr app's, and takes the
-first that proves;
+in turn, tmux's, herdr's, zellij's, the Herdr app's then Tern's, and takes
+the first that proves;
 else Rex if named, else none. Rex is never proven there: its `find` proves
 it. The daemon runs the proofs off its loop, and new windows wait for them
 as they do for a config.
@@ -370,6 +373,7 @@ The report's sections:
 | `tmux` | for a table whose capabilities run `{exe} provider builtin tmux`, such as `neopane.builtin.tmux()` or a changed copy of it: the `tmux` on `PATH` (or `not on PATH`), its version, the socket `TMUX` names, whether the server answers (or why not), and each capability in use that this tmux is too old for, such as `open_float  exits 69: needs tmux 3.7, this is 3.4` and `events  exits 69: needs tmux 3.8, this is 3.4`; below 3.2, `missing  every capability (needs tmux 3.2, this is 3.1c)` |
 | `zellij` | for a table whose capabilities run `{exe} provider builtin zellij`, such as `neopane.builtin.zellij()` or a changed copy of it: the `zellij` on `PATH` (or `not on PATH`), its version, the session `ZELLIJ_SESSION_NAME` names (or `none: ZELLIJ_SESSION_NAME isn't set`), the socket directory `ZELLIJ_SOCKET_DIR` names (or `none: ZELLIJ_SOCKET_DIR isn't set`, where zellij looks in its own), and whether the session answers `list-panes`, as `find` asks it (or why not); below 0.46.0, `missing  every capability (needs zellij 0.46.0, this is 0.45.1)`. Every capability's zellij calls need that session, found through the same variables and `HOME` |
 | `herdr-app` | for a table whose capabilities run `{exe} provider builtin herdr-app`, such as `neopane.builtin.herdr_app()` or a changed copy of it: the `herdr-app` found (on `PATH`, else `~/.local/bin/herdr-app`, or `none: <why>`), its version, the app's home (`HERDR_APP_HOME`, or `~/.config/herdr-app: HERDR_APP_HOME isn't set`) and whether a window there answers `status` (or why not); then `hc core` and the socket `HC_TERMINAL_SOCKET` names (or `none: HC_TERMINAL_SOCKET isn't set`), the core's version and protocol generation from its `hello`, and whether it answers (or why not); and each capability in use whose methods the core lacks, such as `close  exits 69: the hc core has no terminal.kill`, or `find  refuses: …` |
+| `tern` | for a table whose capabilities run `{exe} provider builtin tern`, such as `neopane.builtin.tern()` or a changed copy of it: the socket `TERN_PANE_SOCKET` names (or `none: TERN_PANE_SOCKET isn't set`), the window key `TERN_WINDOW_KEY` (`"" (first window)`, the key, or `none: TERN_WINDOW_KEY isn't set`), `TERN_PANE`, the daemon's protocol level and build from `Welcome`, and whether the daemon answers at protocol level 87 or newer (or why not) |
 | `rex` | for `"rex"`: the server's URL, version and API revision (`server.version`'s, else the one its welcome agreed), and, for a server older than this build speaks, `missing  every capability (needs Rex API revision N, this server has M)`: Rex doesn't say which revision each method came in, so it isn't told capability by capability |
 | `find` | the title written and put back, `find`'s exit status, time and id, and whether the choice is accepted or refused; for Rex, `proven: block:… is this terminal's`, `disproved: REX_BLOCK names another terminal (/dev/ttys009)` (the path where the system names it: on macOS, and for a pseudo-terminal on Linux), or `unprovable: <why>; trusted REX_BLOCK`; or `not run: <why>` |
 | `errors`, `warnings` | every problem, with its path |
@@ -432,6 +436,7 @@ refusing a config's choice; 2 for a usage error. Warnings don't change it.
  "tmux":null,
  "zellij":null,
  "herdr_app":null,
+ "tern":null,
  "default":null,
  "problems":[],
  "result":{"state":"ok","message":null}}
@@ -478,6 +483,11 @@ refusing a config's choice; 2 for a usage error. Warnings don't change it.
   window or core didn't answer, and `missing[]` holds `{"capability":
   "close", "why": "the hc core has no terminal.kill"}` for each capability
   in use whose methods the core lacks.
+- `tern`: null unless a table in use runs `{exe} provider builtin tern`;
+  else `{"socket", "window", "pane", "protocol", "build", "answers",
+  "error"}`: `window` is `""` for the first Tern window and null when unset;
+  `answers` is true when the daemon answered `Hello` at protocol level 87
+  or newer.
 - `default`: null unless `neopane.default` chose with no file; else
   `{"named": ["tmux", "rex"], "inside": [{"name": "tmux", "ok": false,
   "why": "…"}]}`: the built-ins the environment names, in order, and each
@@ -495,9 +505,9 @@ or changed in type or meaning; a missing one means unknown.
 ## Built-in pane providers
 
 `neopane provider show` lists the built-ins: `rex`, which has no Lua table
-(return `"rex"` from `provider()` to use it), `tmux`, `herdr`, `zellij` and
-`herdr-app`, the Herdr app's, which a config gets from
-`neopane.builtin.herdr_app()`.
+(return `"rex"` from `provider()` to use it), `tmux`, `herdr`, `zellij`,
+`herdr-app` (the Herdr app's, which a config gets from
+`neopane.builtin.herdr_app()`) and `tern` (`neopane.builtin.tern()`).
 `neopane provider show NAME` prints a built-in that has a Lua table as a Lua
 file, to copy into your `init.lua` and change. Its every capability runs
 `{exe} provider builtin NAME CAPABILITY`: neopane itself, speaking the
@@ -707,6 +717,39 @@ now:
   the daemon run. Whether a mouse click sends one is unchecked.
 - `close` kills the hc terminal.
 - A terminal of a remote space (`machine/t7`) is refused.
+
+### Tern
+
+Tern's built-in pane provider (`neopane.builtin.tern()`, ADR 0022) speaks
+Tern's session daemon Unix socket (`TERN_PANE_SOCKET`) directly for one
+Tern window (`TERN_WINDOW_KEY`), with no `tern` binary required. It needs
+Tern 1.0.0 (daemon protocol level 87) or newer.
+
+- The default names it when `TERM_PROGRAM` is `tern`, `TERN_PANE` and
+  `TERN_PANE_SOCKET` are non-empty, and `TERN_WINDOW_KEY` is set (`""` for
+  the first Tern window); when several built-ins are named,
+  `neopane.inside.tern` proves the attach's tty against `Request::Process`
+  (`child.pid`).
+- Reach is one Tern window (`TERN_PANE_SOCKET` and `TERN_WINDOW_KEY`), with
+  Tern spaces inside that window no boundary; terminals in another Tern
+  window are out of reach.
+- `open_beside` and `open_tab_page` spawn the attach command directly with
+  no shell (`keep_open: false`) and commit into `Structure` via
+  `SwapLayout` without stealing focus. `open_beside` unzooms a zoomed tab;
+  `open_tab_page` opens a Tern tab right after the origin's in the same
+  space.
+- `place_beside` moves panes within a tab or across tabs in one
+  `SwapLayout`, keeping the pane id. `resize` sizes splits using measured
+  pane cells and solved chrome from the active tab, falling back to `RATIO`
+  when measured cells are unavailable (as in headless daemons or unfocused
+  unsized windows).
+- `report_layout` reports each Tern tab as `tab_<id>`, splits zoomed tabs
+  into `tab_<id>` and `tab_<id>~hidden`, includes non-terminal leaves as
+  foreign panes, and gives Tern PiPs and Workplane sheets areas of their
+  own. `events` subscribes to daemon events and filters cross-window noise
+  by layout revision and tracked panes.
+- No `open_float`: Tern PiPs snap to four owner corners and grow 1.5× on
+  focus, so float groups draw in window panes instead.
 
 ## Editor setup
 

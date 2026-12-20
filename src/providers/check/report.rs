@@ -16,6 +16,7 @@ use crate::config::{Builtin, Capability, Choice, Defaulted, Provider};
 use crate::name::NAME;
 use crate::providers::herdr_app::check::HerdrAppReport;
 use crate::providers::rex::find::{BLOCK_VAR, Verdict as RexVerdict};
+use crate::providers::tern::check::TernReport;
 use crate::providers::tmux::check::TmuxReport;
 use crate::providers::zellij::check::ZellijReport;
 use crate::util::seconds;
@@ -247,6 +248,11 @@ pub(super) fn text(c: &Check, full: bool) -> String {
     }
     if let Some(herdr_app) = &c.herdr_app {
         for line in herdr_app_lines(herdr_app) {
+            put(line);
+        }
+    }
+    if let Some(tern) = &c.tern {
+        for line in tern_lines(tern) {
             put(line);
         }
     }
@@ -681,6 +687,49 @@ fn herdr_app_json(h: &HerdrAppReport) -> Value {
     })
 }
 
+/// The tern section's lines: its daemon socket, window key, pane, protocol
+/// level and build.
+fn tern_lines(t: &TernReport) -> Vec<String> {
+    let mut lines = vec![match &t.socket {
+        Some(socket) => format!("tern  {socket}"),
+        None => "tern  none: TERN_PANE_SOCKET isn't set".into(),
+    }];
+    lines.push(match &t.window {
+        Some(w) if w.is_empty() => "  window  \"\" (first window)".into(),
+        Some(w) => format!("  window  {w}"),
+        None => "  window  none: TERN_WINDOW_KEY isn't set".into(),
+    });
+    if let Some(pane) = &t.pane {
+        lines.push(format!("  pane  {pane}"));
+    }
+    if let Some(protocol) = t.protocol {
+        lines.push(format!("  protocol  {protocol}"));
+    }
+    if let Some(build) = &t.build {
+        lines.push(format!("  build  {build}"));
+    }
+    if t.socket.is_some() && t.window.is_some() {
+        lines.push(match &t.daemon {
+            Ok(()) => "  daemon  answers".into(),
+            Err(why) => format!("  daemon  doesn't answer: {why}"),
+        });
+    }
+    lines
+}
+
+/// The tern section as JSON.
+fn tern_json(t: &TernReport) -> Value {
+    json!({
+        "socket": t.socket,
+        "window": t.window,
+        "pane": t.pane,
+        "protocol": t.protocol,
+        "build": t.build,
+        "answers": t.daemon.is_ok(),
+        "error": t.daemon.as_ref().err(),
+    })
+}
+
 fn find_text(f: &Find) -> String {
     let after =
         |t: &Duration, title: &str| format!("{}, title {title} written, then restored", took(*t));
@@ -834,6 +883,7 @@ pub(super) fn json(c: &Check) -> String {
         "tmux": c.tmux.as_ref().map_or(Value::Null, tmux_json),
         "zellij": c.zellij.as_ref().map_or(Value::Null, zellij_json),
         "herdr_app": c.herdr_app.as_ref().map_or(Value::Null, herdr_app_json),
+        "tern": c.tern.as_ref().map_or(Value::Null, tern_json),
         "default": c.default.as_ref().map_or(Value::Null, default_json),
         "problems": problems,
         "result": result,

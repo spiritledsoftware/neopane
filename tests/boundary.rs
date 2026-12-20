@@ -132,7 +132,7 @@ fn paths_from(toks: &[String], prefix: &mut Vec<String>, out: &mut Vec<Vec<Strin
 
 /// The pane providers built in, or to come: each a module of its own, under
 /// `providers`, whatever comes between.
-const PROVIDERS: &[&str] = &["rex", "tmux", "zellij", "herdr", "herdr_app"];
+const PROVIDERS: &[&str] = &["rex", "tmux", "zellij", "herdr", "herdr_app", "tern"];
 
 /// The modules of `providers` that name no pane provider: the core may name
 /// these, and only these.

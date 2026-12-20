@@ -30,7 +30,7 @@ body:
       label: Area
       multiple: true
       options:
-        - A pane provider (Rex, tmux, zellij, herdr, Herdr app)
+        - A pane provider (Rex, tmux, zellij, herdr, Herdr app, Tern)
         - A new pane provider
         - Config
         - CLI

@@ -181,7 +181,7 @@ The tab page a window belongs to: the one it was opened in, or for a split, its 
 _Avoid_: owning tab, the window's tab page
 
 **Tab page area**:
-Where `open_tab_page` puts one tab page's window panes, apart from other tab pages': a tmux window, a herdr tab or a Herdr app tab, each a layout area of its own, or a Rex floating pane over the Rex window. A tab page without one is drawn in the pane it opened in.
+Where `open_tab_page` puts one tab page's window panes, apart from other tab pages': a tmux window, a herdr tab, a Herdr app tab or a Tern tab, each a layout area of its own, or a Rex floating pane over the Rex window. A tab page without one is drawn in the pane it opened in.
 _Avoid_: tab layer, floating tab page, tab (on its own)
 
 ### Pane providers
@@ -207,15 +207,15 @@ A terminal provider and a layout provider used together as one pane provider, ea
 _Avoid_: combination, combo
 
 **Built-in provider**:
-A terminal provider, layout provider or pane provider that comes with neopane, known by its name, such as `rex`, `tmux`, `herdr`, `zellij` or `herdr-app`. Rex's runs inside neopane and is never paired; the others are tables whose capabilities run neopane itself, as built-in commands, to use as they are or copy and change.
+A terminal provider, layout provider or pane provider that comes with neopane, known by its name, such as `rex`, `tmux`, `herdr`, `zellij`, `herdr-app` or `tern`. Rex's runs inside neopane and is never paired; the others are tables whose capabilities run neopane itself, as built-in commands, to use as they are or copy and change.
 _Avoid_: default provider, bundled provider
 
 **Built-in default**:
-What chooses the pane provider with no config, and what `<name>.default` returns to one: the one built-in provider the attach's environment names, running nothing; naming several, as in a tmux or herdr server started from a Rex pane, or a zellij run in a Herdr app pane, the first multiplexer whose inside proof proves, else Rex if named, else none. Its guess, if its `find` refuses it, is only logged.
+What chooses the pane provider with no config, and what `<name>.default` returns to one: the one built-in provider the attach's environment names, running nothing; naming several, as in a tmux or herdr server started from a Rex pane, or a zellij run in a Herdr app or Tern pane, the first multiplexer whose inside proof proves, else Rex if named, else none. Its guess, if its `find` refuses it, is only logged.
 _Avoid_: default provider, fallback
 
 **Inside proof**:
-A multiplexer's `<name>.inside` function, such as `inside.tmux`: whether an attach's terminal is directly one of that multiplexer's panes, and why, asking the multiplexer within 0.5 s, as tmux's, herdr's and the Herdr app's do, or the process table alone, as zellij's does. That built-in's `find` runs it first, though herdr's and the Herdr app's trust a pane they can't prove where `inside.herdr` and `inside.herdr_app` say no, and the built-in default asks it where variables name several built-ins.
+A multiplexer's `<name>.inside` function, such as `inside.tmux`: whether an attach's terminal is directly one of that multiplexer's panes, and why, asking the multiplexer within 0.5 s, as tmux's, herdr's, the Herdr app's and Tern's do, or the process table alone, as zellij's does. That built-in's `find` runs it first, though herdr's, the Herdr app's and Tern's trust a pane they can't prove where `inside.herdr`, `inside.herdr_app` and `inside.tern` say no, and the built-in default asks it where variables name several built-ins.
 _Avoid_: detection, nesting check
 
 **Built-in command**:
@@ -352,3 +352,31 @@ _Avoid_: workspace
 **Herdr app window**:
 One running Herdr app's view of an hc core, which alone has its focus and zoom; always qualified.
 _Avoid_: screen
+
+### Tern's pane provider
+
+Terms used only by the built-in `tern` pane provider (`src/providers/tern/`); the core never uses them.
+
+**Tern daemon**:
+The background process that runs Tern's terminals and keeps each **Tern window**'s layout.
+_Avoid_: daemon (on its own: neopane's), server
+
+**Tern window**:
+One window key's **Tern spaces**, **Tern tabs**, layout and focus in a **Tern daemon**, and the attach context (reach) of Tern's pane provider; always qualified. A terminal in another Tern window is out of reach.
+_Avoid_: window (on its own: Neovim's, tmux's or the OS's), screen
+
+**Tern space**:
+A group of **Tern tabs** in a **Tern window**; no boundary of reach. Tern's own UI and CLI call it a "session".
+_Avoid_: session (clashes with Rex, tmux and Zellij sessions), workspace
+
+**Tern tab**:
+A tab of a **Tern space**: a layout area, and a tab page area's home.
+_Avoid_: tab (on its own), tab page (that is Neovim's)
+
+**Tern pane**:
+A pane of a **Tern tab**, showing a terminal or other content (such as a browser or file view), whose id is its terminal id.
+_Avoid_: pane (on its own, beside Neovim pane), block (on its own)
+
+**Tern PiP**:
+A floating pane Tern snaps to one of an owner **Tern pane**'s corners, outside its tab's split tree; never used for float group panes.
+_Avoid_: floating pane (on its own), float, popup
