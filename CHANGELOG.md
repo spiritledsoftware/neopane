@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/spiritledsoftware/neopane/compare/v0.2.9...v0.3.0) (2026-12-20)
+
+
+### Features
+
+* **tern:** add built-in Tern pane provider ([#332](https://github.com/spiritledsoftware/neopane/issues/332)) ([0431696](https://github.com/spiritledsoftware/neopane/commit/0431696ff332106653c2b285b0af141533917bc7))
+
 ## [0.2.9](https://github.com/spiritledsoftware/neopane/compare/v0.2.8...v0.2.9) (2026-12-11)
 
 
