@@ -17,9 +17,10 @@ mise exec rust@stable -- cargo install cargo-nextest --locked
 [deps]
 # `scripts/install-*.sh` pin the versions and checksums of the pane-provider test tools
 # that CI installs (Neovim 0.12+, zellij, herdr, hc, tern), so they are listed as lockfiles:
-# bumping one rebuilds the Deps Snapshot with the new tool. The tools go where CI puts them,
-# outside $HOME (install-hc.sh installs a plain herdr-core there), where a Run's PATH finds
-# them (`[run.env]` below). tmux comes from apt instead (`[env] packages`), as in CI on Linux.
+# bumping one rebuilds the Deps Snapshot with the new tool. The tools install under /opt,
+# outside $HOME (install-hc.sh installs a plain herdr-core there) and off ephemeral /tmp,
+# then are symlinked into /usr/local/bin on default PATH. tmux comes from apt instead
+# (`[env] packages`), as in CI on Linux.
 lockfiles = [
   "Cargo.lock",
   "scripts/install-nvim.sh",
@@ -30,12 +31,17 @@ lockfiles = [
 ]
 command = """
 cargo fetch --locked &&
-tools=/tmp/neopane-ci-tools &&
+tools=/opt/neopane-ci-tools &&
 scripts/install-nvim.sh "$tools/nvim" &&
 scripts/install-zellij.sh "$tools/zellij" &&
 scripts/install-herdr.sh "$tools/herdr" &&
 scripts/install-hc.sh "$tools/hc" &&
-scripts/install-tern.sh "$tools/tern"
+scripts/install-tern.sh "$tools/tern" &&
+ln -sf "$tools/nvim/bin/nvim" /usr/local/bin/nvim &&
+ln -sf "$tools/zellij/zellij" /usr/local/bin/zellij &&
+ln -sf "$tools/herdr/herdr" /usr/local/bin/herdr &&
+ln -sf "$tools/hc/hc" /usr/local/bin/hc &&
+ln -sf "$tools/tern/tern" /usr/local/bin/tern
 """
 
 [sync]
@@ -48,8 +54,6 @@ memory_mib = 8192
 disk_mib = 20480
 
 [run.env]
-# The pinned test tools, then the curated image's own PATH
-PATH = "/tmp/neopane-ci-tools/nvim/bin:/tmp/neopane-ci-tools/zellij:/tmp/neopane-ci-tools/herdr:/tmp/neopane-ci-tools/hc:/tmp/neopane-ci-tools/tern:/var/cache/offrig/mise/shims:/var/cache/offrig/pnpm-home:/var/cache/offrig/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 # The tests that need a pane-provider tool or Neovim fail rather than skip, as in CI
 CI = "1"
 # As in .github/workflows/ci.yml: no incremental state or debuginfo to carry across Runs
