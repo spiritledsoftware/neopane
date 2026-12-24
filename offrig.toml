@@ -1,0 +1,58 @@
+# Project Environment specification for developing `neopane` with `offrig`.
+# Personal Rig selection and local overrides belong in gitignored `offrig.local.toml`.
+
+[env]
+# The curated Ubuntu 24.04 + mise base, plus the Rust toolchain CI uses:
+# stable with `rustfmt` and `clippy`, `cargo-nextest` for `cargo nextest run --profile ci`,
+# and `just` for the justfile's recipes. The base image already has the C toolchain
+# that `mlua`'s vendored Lua and `libc` build against.
+packages = ["tmux"]
+setup = """
+mise use -g rust@stable just@latest
+mise reshim
+mise exec rust@stable -- rustup component add rustfmt clippy
+mise exec rust@stable -- cargo install cargo-nextest --locked
+"""
+
+[deps]
+# `scripts/install-*.sh` pin the versions and checksums of the pane-provider test tools
+# that CI installs (Neovim 0.12+, zellij, herdr, hc, tern), so they are listed as lockfiles:
+# bumping one rebuilds the Deps Snapshot with the new tool. The tools go where CI puts them,
+# outside $HOME (install-hc.sh installs a plain herdr-core there), where a Run's PATH finds
+# them (`[run.env]` below). tmux comes from apt instead (`[env] packages`), as in CI on Linux.
+lockfiles = [
+  "Cargo.lock",
+  "scripts/install-nvim.sh",
+  "scripts/install-zellij.sh",
+  "scripts/install-herdr.sh",
+  "scripts/install-hc.sh",
+  "scripts/install-tern.sh",
+]
+command = """
+cargo fetch --locked &&
+tools=/tmp/neopane-ci-tools &&
+scripts/install-nvim.sh "$tools/nvim" &&
+scripts/install-zellij.sh "$tools/zellij" &&
+scripts/install-herdr.sh "$tools/herdr" &&
+scripts/install-hc.sh "$tools/hc" &&
+scripts/install-tern.sh "$tools/tern"
+"""
+
+[sync]
+# Cargo's build output stays in the Sandbox (it is gitignored too)
+remote_only = ["/target"]
+
+[resources]
+cpu = 4
+memory_mib = 8192
+disk_mib = 20480
+
+[run.env]
+# The pinned test tools, then the curated image's own PATH
+PATH = "/tmp/neopane-ci-tools/nvim/bin:/tmp/neopane-ci-tools/zellij:/tmp/neopane-ci-tools/herdr:/tmp/neopane-ci-tools/hc:/tmp/neopane-ci-tools/tern:/var/cache/offrig/mise/shims:/var/cache/offrig/pnpm-home:/var/cache/offrig/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# The tests that need a pane-provider tool or Neovim fail rather than skip, as in CI
+CI = "1"
+# As in .github/workflows/ci.yml: no incremental state or debuginfo to carry across Runs
+CARGO_TERM_COLOR = "always"
+CARGO_INCREMENTAL = "0"
+CARGO_PROFILE_DEV_DEBUG = "0"

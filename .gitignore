@@ -8,3 +8,6 @@
 *~
 
 .worktrees/
+
+# offrig: personal Rig selection and local overrides
+offrig.local.toml
