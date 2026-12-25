@@ -514,6 +514,16 @@ fn swap(doc: &mut Value, pane: &str, direction: &str) {
     }
 }
 
+/// The weight of the block of `doc` showing terminal `terminal`: 1 where
+/// it has no size, as the app counts it.
+fn weight_of(doc: &Value, terminal: &str) -> f64 {
+    let (_, block) = nodes(doc)
+        .into_iter()
+        .find(|(_, n)| n["type"] == "block" && n["content"]["terminal"] == terminal)
+        .unwrap_or_else(|| panic!("no block shows {terminal}: {doc}"));
+    block["size"]["weight"].as_f64().unwrap_or(1.0)
+}
+
 /// The terminals a tab's blocks show, in the doc's order: each tab's, by
 /// tab id.
 fn tabs_of(doc: &Value) -> Vec<(String, Vec<String>)> {
@@ -555,8 +565,13 @@ fn open_beside_splits_the_origins_pane_running_the_attach_its_keep_off() {
     let core = HcCore::start("beside");
     let window = FakeWindow::start(&core, &core.dir, &[]);
     let up = NAME.to_ascii_uppercase();
-    for (direction, swap) in [("right", false), ("up", true)] {
-        let before = window.asked().len();
+    // the new pane first along the tab's one split, or second
+    for (direction, first) in [
+        ("right", false),
+        ("left", true),
+        ("down", false),
+        ("up", true),
+    ] {
         let origin = core.run(IDLE, &core.dir, &[]);
         window.show(&doc_of(&origin));
         let out = capability(&core, &window, "open_beside")
@@ -584,49 +599,31 @@ fn open_beside_splits_the_origins_pane_running_the_attach_its_keep_off() {
         );
         // the core gives it no shell again once it's lost
         assert_eq!(record["keep"], false, "{direction}: {record}");
-
-        let asked = window.asked();
-        let asked = &asked[before..];
-        let split_args = asked
-            .iter()
-            .find(|(c, _)| c == "pane.split")
-            .map(|(_, a)| a)
-            .expect("pane.split");
-        assert_eq!(split_args["pane"], "p1", "{direction}: {asked:?}");
-        assert_eq!(
-            split_args["direction"],
-            if swap { "down" } else { "right" },
-            "{direction}: {asked:?}"
-        );
-
-        let swaps: Vec<&Value> = asked
-            .iter()
-            .filter(|(c, _)| c == "pane.swap")
-            .map(|(_, a)| &a["direction"])
-            .collect();
-        if swap {
-            assert_eq!(swaps, [&json!(direction)], "{direction}: {asked:?}");
+        let order = if first {
+            [new.clone(), origin.clone()]
         } else {
-            assert!(swaps.is_empty(), "{direction}: {asked:?}");
-        }
-
-        let resizes: Vec<&Value> = asked
-            .iter()
-            .filter(|(c, _)| c == "layout.resize")
-            .map(|(_, a)| a)
-            .collect();
-        assert_eq!(resizes.len(), 1, "{direction}: {asked:?}");
-        assert_eq!(resizes[0]["id"], "p2", "{direction}: {asked:?}");
-        let weight = resizes[0]["weight"].as_f64().unwrap();
-        let share = weight / (weight + 1.0);
-        assert!(
-            (share - 0.3).abs() < 1e-3,
-            "{direction}: {share}: {asked:?}"
+            [origin.clone(), new.clone()]
+        };
+        let doc = core.doc().0;
+        assert_eq!(
+            tabs_of(&doc),
+            [("tb1".to_string(), order.to_vec())],
+            "{direction}"
         );
-
+        // RATIO is the new pane's share of the weight the pair has
+        let (theirs, ours) = (weight_of(&doc, &new), weight_of(&doc, &origin));
+        let share = theirs / (theirs + ours);
+        assert!((share - 0.3).abs() < 1e-3, "{direction}: {share}: {doc}");
         core.call("terminal.kill", json!({ "terminal": new }));
         core.call("terminal.kill", json!({ "terminal": origin }));
     }
+    let swaps: Vec<Value> = window
+        .asked()
+        .into_iter()
+        .filter(|(c, _)| c == "pane.swap")
+        .map(|(_, args)| args["direction"].clone())
+        .collect();
+    assert_eq!(swaps, [json!("left"), json!("up")]);
 }
 
 #[test]
