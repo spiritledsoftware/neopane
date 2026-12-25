@@ -1,3 +1,20 @@
+[test-groups]
+# Real macOS Herdr.app window tests (opt-in #[ignore]) manipulate desktop focus
+# and AeroSpace workspaces, so they must not overlap each other.
+herdr-app-window = { max-threads = 1 }
+
+[profile.default]
+# Warn on tests running past 30 s and terminate hung tests after 120 s
+# rather than letting a deadlocked PTY or daemon stall a run.
+slow-timeout = { period = "30s", terminate-after = 4 }
+# Give child processes (daemons, multiplexers) a moment to close inherited
+# handles cleanly after Drop before flagging a leak.
+leak-timeout = "2s"
+
+[[profile.default.overrides]]
+filter = 'binary(herdr_app) & test(/^window::/)'
+test-group = "herdr-app-window"
+
 [profile.ci]
 # Run every test even after a failure so one run shows every breakage.
 fail-fast = false
