@@ -1,4 +1,5 @@
 [env]
 # Several tests touch process-wide state (signals, the terminal, child
-# processes), so they run one at a time.
+# processes), so raw `cargo test` runs them one at a time. `cargo nextest run`
+# runs every test in its own process and ignores `RUST_TEST_THREADS`.
 RUST_TEST_THREADS = "1"

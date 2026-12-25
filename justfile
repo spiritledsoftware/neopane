@@ -16,17 +16,20 @@ build *args:
 run *args:
     cargo run -- {{ args }}
 
-# Run the tests
+# Run the tests (prefers cargo-nextest for per-process isolation and parallelism)
 test:
-    cargo test --no-fail-fast
+    @if command -v cargo-nextest >/dev/null 2>&1; then \
+        cargo nextest run --no-fail-fast; \
+    else \
+        cargo test --no-fail-fast; \
+    fi
 
 # Run the Herdr app tests against a private Herdr app window (macOS)
 test-herdr-app:
     cargo test --no-fail-fast --test herdr_app -- --ignored --test-threads=1
 
 # Run the tests and the golden tests (prebuilt libghostty-vt on macOS; needs Zig 0.17 on Linux)
-golden:
-    cargo test --no-fail-fast
+golden: test
     scripts/golden.sh --test golden
 
 # Format the Rust sources
