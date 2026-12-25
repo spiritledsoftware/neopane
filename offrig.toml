@@ -17,10 +17,12 @@ mise exec rust@stable -- cargo install cargo-nextest --locked
 [deps]
 # `scripts/install-*.sh` pin the versions and checksums of the pane-provider test tools
 # that CI installs (Neovim 0.12+, zellij, herdr, hc, tern), so they are listed as lockfiles:
-# bumping one rebuilds the Deps Snapshot with the new tool. The tools install under /opt,
-# outside $HOME (install-hc.sh installs a plain herdr-core there) and off ephemeral /tmp,
-# then are symlinked into /usr/local/bin on default PATH. tmux comes from apt instead
-# (`[env] packages`), as in CI on Linux.
+# bumping one rebuilds the Deps Snapshot with the new tool. The tools install under
+# `${CARGO_HOME:-$HOME/.cargo}/neopane-ci-tools` and are symlinked into
+# `${CARGO_HOME:-$HOME/.cargo}/bin`, which offrig's curated base image chowns to the
+# non-root sandbox user and includes on default `PATH` (on Linux, `install-hc.sh` installs
+# a plain `herdr-core` even under `$HOME`). tmux comes from apt instead (`[env] packages`),
+# as in CI on Linux.
 lockfiles = [
   "Cargo.lock",
   "scripts/install-nvim.sh",
@@ -31,17 +33,19 @@ lockfiles = [
 ]
 command = """
 cargo fetch --locked &&
-tools=/opt/neopane-ci-tools &&
+tools="${CARGO_HOME:-$HOME/.cargo}/neopane-ci-tools" &&
+bin_dir="${CARGO_HOME:-$HOME/.cargo}/bin" &&
+mkdir -p "$bin_dir" &&
 scripts/install-nvim.sh "$tools/nvim" &&
 scripts/install-zellij.sh "$tools/zellij" &&
 scripts/install-herdr.sh "$tools/herdr" &&
 scripts/install-hc.sh "$tools/hc" &&
 scripts/install-tern.sh "$tools/tern" &&
-ln -sf "$tools/nvim/bin/nvim" /usr/local/bin/nvim &&
-ln -sf "$tools/zellij/zellij" /usr/local/bin/zellij &&
-ln -sf "$tools/herdr/herdr" /usr/local/bin/herdr &&
-ln -sf "$tools/hc/hc" /usr/local/bin/hc &&
-ln -sf "$tools/tern/tern" /usr/local/bin/tern
+ln -sf "$tools/nvim/bin/nvim" "$bin_dir/nvim" &&
+ln -sf "$tools/zellij/zellij" "$bin_dir/zellij" &&
+ln -sf "$tools/herdr/herdr" "$bin_dir/herdr" &&
+ln -sf "$tools/hc/hc" "$bin_dir/hc" &&
+ln -sf "$tools/tern/tern" "$bin_dir/tern"
 """
 
 [sync]
@@ -49,9 +53,10 @@ ln -sf "$tools/tern/tern" /usr/local/bin/tern
 remote_only = ["/target"]
 
 [resources]
+# Capped at Daytona's per-sandbox ceiling (4 vCPU / 8 GiB RAM / 10 GiB disk); raise in gitignored `offrig.local.toml` on larger providers.
 cpu = 4
 memory_mib = 8192
-disk_mib = 20480
+disk_mib = 10240
 
 [run.env]
 # The tests that need a pane-provider tool or Neovim fail rather than skip, as in CI
