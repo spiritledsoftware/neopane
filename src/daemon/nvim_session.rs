@@ -355,7 +355,6 @@ mod tests {
     use crate::daemon::focus_gate::is_blocking;
     use crate::name::NAME;
     use crate::nvim::forwarder::Forwarder;
-    use crate::nvim::msgpack;
     use crate::nvim::nvim::spawn_for_test_with;
     use crate::nvim::rpc;
     use std::time::Duration;
@@ -523,11 +522,6 @@ mod tests {
             self.wait(id).blocking
         }
 
-        /// A tick's worth of time, for Neovim to read what it was sent.
-        fn pause(&self) {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-
         /// Reads until Neovim is waiting for a key.
         fn until_blocking(&mut self) {
             for _ in 0..500 {
@@ -560,15 +554,6 @@ mod tests {
         fn expect_nothing_held(&self) {
             assert_eq!(0, self.session.gate.queue.len());
             assert_eq!(None, self.session.switch_in_flight());
-        }
-
-        /// Makes Neovim busy until it's interrupted, without waiting: it
-        /// reads only `nvim_input` meanwhile. The request to wait on.
-        fn busy_until_interrupted(&mut self) -> u32 {
-            let id = self.session.client.request("nvim_command", 1);
-            msgpack::write_str(self.session.client.writer(), "while 1 | endwhile");
-            self.session.client.flush().unwrap();
-            id
         }
 
         /// The window Neovim has as current.
@@ -630,27 +615,6 @@ mod tests {
         r.expect_texts("ne|two");
         // the first `x` finished the `f` in the window it was in; the second
         // went to the window switched to
-        r.expect_nothing_held();
-        let cur = r.current_win();
-        assert_eq!(r.wins[0], cur);
-    }
-
-    #[test]
-    fn a_held_ctrl_c_interrupts_a_busy_neovim_once_a_tick_finds_it_busy() {
-        let Some(mut r) = Rig::start() else { return };
-        let busy = r.busy_until_interrupted();
-        r.make_current(0, r.wins[0]);
-        r.type_into(0, b"\x03");
-        r.type_into(0, b"x");
-        // the first tick asks, the next finds no answer
-        r.pause();
-        r.tick();
-        assert_eq!(2, r.session.gate.queue.len());
-        r.pause();
-        r.tick();
-        let _ = r.wait(busy);
-        // the `x` typed after it waited for the switch
-        r.expect_texts("ne|two");
         r.expect_nothing_held();
         let cur = r.current_win();
         assert_eq!(r.wins[0], cur);

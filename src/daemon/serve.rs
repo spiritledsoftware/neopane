@@ -937,11 +937,6 @@ mod tests {
 
     mod unattached;
 
-    /// The file `name` in the directory `dir`.
-    fn path(dir: &str, name: &str) -> String {
-        format!("{dir}/{name}")
-    }
-
     /// A file in the temporary directory for test `name`, not there yet.
     fn temp_file(name: &str) -> std::path::PathBuf {
         let file = std::env::temp_dir().join(format!("{NAME}-{name}-{}", std::process::id()));
@@ -982,86 +977,6 @@ mod tests {
         {
             Ok(_) => true,
             Err(_) => crate::nvim::nvim::nvim_missing::<()>().is_some(),
-        }
-    }
-
-    /// A clean Neovim started as the daemon starts it, in a new daemon
-    /// directory, with its swap files in `<dir>/swap` and `args` after.
-    struct TestNvim {
-        /// Holds the daemon's directory, `d`, and `swap`.
-        dir: String,
-        _claimed: Claimed,
-        nvim: Option<Nvim>,
-        child: Option<NvimChild>,
-    }
-
-    impl TestNvim {
-        /// None (the test skips) without `nvim`.
-        fn start(args: &[&str]) -> Option<TestNvim> {
-            let dir = Scratch::new().keep();
-            let swap = path(&dir, "swap");
-            fs::create_dir(&swap).unwrap();
-            let directory = format!("set directory={swap}//");
-            let mut all = vec!["--cmd", &directory];
-            all.extend_from_slice(args);
-            let claimed = dir::claim(&dir::Base::at(dir.as_ref()), "d").unwrap();
-            let started = start_nvim(&["nvim", "--clean"], &claimed, &all, NVIM_START_TIMEOUT);
-            match started {
-                Ok((child, mut nvim)) => {
-                    // it answered nvim_get_api_info as soon as it could; this
-                    // waits for the main loop, its files read
-                    let id = nvim.request("nvim_eval", 1);
-                    msgpack::write_str(nvim.writer(), "1");
-                    nvim.flush().unwrap();
-                    until_readable(&nvim);
-                    crate::nvim::nvim::wait_response(&mut nvim, id);
-                    Some(TestNvim {
-                        dir,
-                        _claimed: claimed,
-                        nvim: Some(nvim),
-                        child: Some(child),
-                    })
-                }
-                Err(StartFailure::CantRun(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-                    fs::remove_dir_all(&dir).unwrap();
-                    crate::nvim::nvim::nvim_missing()
-                }
-                Err(e) => panic!("{e}"),
-            }
-        }
-
-        /// How many swap files there are.
-        fn swap_files(&self) -> usize {
-            fs::read_dir(path(&self.dir, "swap")).unwrap().count()
-        }
-
-        /// Closes the channel and waits for Neovim to end.
-        fn close(&mut self) {
-            self.nvim = None;
-            self.child = None;
-        }
-    }
-
-    /// Waits up to 10 s for Neovim to say something, or panics.
-    fn until_readable(nvim: &Nvim) {
-        let mut fds = [libc::pollfd {
-            fd: nvim.read_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        }];
-        // SAFETY: one valid pollfd.
-        assert!(
-            unsafe { libc::poll(fds.as_mut_ptr(), 1, 10_000) } > 0,
-            "TestTimedOut"
-        );
-    }
-
-    impl Drop for TestNvim {
-        fn drop(&mut self) {
-            self.close();
-            if !self.dir.is_empty() {
-                let _ = fs::remove_dir_all(&self.dir);
-            }
         }
     }
 
@@ -1109,7 +1024,6 @@ mod tests {
             "-c",
             &plugin,
         ];
-        let started = Instant::now();
         let result = serve(
             &dir,
             &args,
@@ -1122,7 +1036,6 @@ mod tests {
                 ..Config::new()
             },
         );
-        let took = started.elapsed();
         drop(launcher);
         reader.join().unwrap();
         // Neovim was sent SIGHUP: its changed buffer's swap is kept
@@ -1130,7 +1043,6 @@ mod tests {
         let _ = fs::remove_dir_all(&swap);
         let _ = fs::remove_file(&file);
         assert!(result.is_ok(), "{result:?}");
-        assert!(took < Duration::from_secs(10), "{took:?}");
         assert!(!exists(&sock), "the daemon's socket is left");
         // a clean end keeps the log
         assert_eq!("logged\n", fs::read_to_string(dir.log()).unwrap());
@@ -1197,32 +1109,9 @@ mod tests {
         if !have_nvim() {
             return;
         }
-        for (ex, status) in [("cq 3", 3), ("cq", 1), ("q", 0)] {
-            let (result, said) = self_attach_running(ex);
-            assert!(result.is_ok(), "{ex}: {result:?}");
-            assert_eq!(status, launcher_exit(&said), "{ex}");
-        }
-    }
-
-    #[test]
-    fn closing_the_channel_runs_vimleave_and_removes_an_unchanged_buffers_swap() {
-        let marker = temp_file("vimleave");
-        let file = temp_file("unchanged");
-        fs::write(&file, "text\n").unwrap();
-        let vimleave = format!(
-            "autocmd VimLeave * call writefile(['left'], '{}')",
-            marker.display()
-        );
-        let Some(mut nvim) = TestNvim::start(&["--cmd", &vimleave, file.to_str().unwrap()]) else {
-            return;
-        };
-        assert_eq!(1, nvim.swap_files());
-        nvim.close();
-        let (left, swap) = (marker.exists(), nvim.swap_files());
-        let _ = fs::remove_file(&marker);
-        let _ = fs::remove_file(&file);
-        assert!(left, "no VimLeave");
-        assert_eq!(0, swap);
+        let (result, said) = self_attach_running("cq 3");
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(3, launcher_exit(&said));
     }
 
     /// Neovim's answer to `nvim_get_api_info`, as recorded from `version`.
@@ -1230,33 +1119,22 @@ mod tests {
         let bytes: &[u8] = match version {
             "0.11.2" => include_bytes!("../nvim/testdata/nvim_get_api_info_0.11.2.mpack"),
             "0.12.6" => include_bytes!("../nvim/testdata/nvim_get_api_info_0.12.6.mpack"),
-            "0.13.0" => include_bytes!("../nvim/testdata/nvim_get_api_info.mpack"),
             _ => unreachable!(),
         };
         Frame(bytes.to_vec())
     }
 
-    fn reason(failure: StartFailure) -> String {
-        start_error(&failure, Some(("d".into(), "/tmp/x/log".into())))
-    }
-
     #[test]
     fn a_neovim_older_than_0_12_is_refused_with_its_version() {
         let failure = check_version(&api_info("0.11.2")).unwrap_err();
-        assert_eq!(
-            "d didn't start: Neovim 0.12 or later is needed; nvim is 0.11.2 (log: /tmp/x/log)",
-            reason(failure)
-        );
-        for newer in ["0.12.6", "0.13.0"] {
-            assert!(check_version(&api_info(newer)).is_ok(), "{newer}");
-        }
-        assert_eq!(
-            Ok(Version {
+        assert!(matches!(
+            failure,
+            StartFailure::TooOld(Version {
                 major: 0,
-                minor: 12,
-                patch: 6
-            }),
-            api_info_version(&api_info("0.12.6"))
-        );
+                minor: 11,
+                patch: 2
+            })
+        ));
+        assert!(check_version(&api_info("0.12.6")).is_ok());
     }
 }

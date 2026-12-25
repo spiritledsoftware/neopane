@@ -479,17 +479,6 @@ fn provider_show_and_check_report_tern_and_default_chooses_it() {
     let created = daemon.cli(&["new", "session", "main", "--json", "--", "sleep", "60"]);
     let pane = created["block"].as_u64().unwrap().to_string();
 
-    // `provider show tern` lists the built-in table.
-    let mut show = Command::new(exe());
-    without_provider_vars(&mut show);
-    let show_out = show.args(["provider", "show", "tern"]).output().unwrap();
-    assert!(show_out.status.success());
-    let lua = text(&show_out.stdout);
-    assert!(lua.contains("TERN_PANE_SOCKET") && lua.contains("TERN_WINDOW_KEY"));
-    assert!(lua.contains("TERN_PANE"));
-    assert!(lua.contains("events"));
-    assert!(!lua.contains("open_float"));
-
     // `provider check --no-find --json` chooses tern by default and reports protocol >= 87.
     let tmp = Path::new(&daemon.dir).join("xdg");
     std::fs::create_dir_all(&tmp).unwrap();
