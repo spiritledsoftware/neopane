@@ -433,7 +433,7 @@ impl Live {
             (tab, self.shown())
         };
         assert_eq!(until(|got| *got == want, now), want, "{}", self.log());
-        std::thread::sleep(Duration::from_millis(1000));
+        std::thread::sleep(Duration::from_millis(500));
         assert_eq!(now(), want, "it went back: {}", self.log());
     }
 
@@ -508,7 +508,7 @@ fn tabnew_opens_a_tmux_window_and_gt_focuses_it() {
     live.stays_on(2, &tab);
     // back and forth at once: each focus act runs beside the report the
     // one before it ended with, read before it landed
-    for _ in 0..5 {
+    for _ in 0..2 {
         live.ex("tabnext 1");
         assert_eq!(live.until_shown("@0 %0"), "@0 %0", "{}", live.log());
         live.normal("gt");

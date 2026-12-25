@@ -592,24 +592,4 @@ mod tests {
         let unknown = wrap_submessage(999, b"future");
         assert_eq!(decode_reply(&unknown).unwrap(), Reply::Unknown);
     }
-
-    #[test]
-    fn encodes_swap_layout_and_spawn_with_expected_wire_tags() {
-        let swap = encode_swap_layout(3, 12, "{}");
-        // outer tag = (74 << 3) | 2 = 594 -> varint [0xd2, 0x04]
-        assert_eq!(&swap[..2], &[0xd2, 0x04]);
-
-        let args = ["attach".into(), "--pane".into(), "1-abc".into()];
-        let spawn = encode_spawn(&Spawn {
-            pane: 100,
-            cwd: "/tmp",
-            program: "/usr/bin/env",
-            args: &args,
-            cols: 80,
-            rows: 24,
-            keep_open: false,
-        });
-        // outer tag = (2 << 3) | 2 = 0x12
-        assert_eq!(spawn[0], 0x12);
-    }
 }

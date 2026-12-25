@@ -327,13 +327,6 @@ pub(crate) fn for_test_on(stream: UnixStream) -> Nvim {
     Nvim::new(None, File::from(OwnedFd::from(stream)), File::from(writer))
 }
 
-/// Starts `nvim --clean --embed` for a test, or None if it isn't installed
-/// (a panic under `CI`).
-#[cfg(test)]
-pub(crate) fn spawn_for_test() -> Option<Nvim> {
-    spawn_for_test_with(&["nvim", "--clean", "--embed"])
-}
-
 /// Reads until the response to `id`, skipping other messages. Returns the
 /// frame holding it.
 #[cfg(test)]

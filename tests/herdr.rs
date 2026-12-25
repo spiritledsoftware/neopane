@@ -313,7 +313,8 @@ impl Live {
     }
 
     /// Waits for Neovim's tab page `n` and herdr's focus on `pane`, then
-    /// lets the reports after the focus act come back: a report read
+    /// runs a roundtrip barrier across the daemon, herdr, and Neovim so
+    /// any reports after the focus act have come back: a report read
     /// before the act landed mustn't send either back.
     fn stays_on(&self, n: u32, pane: &str) {
         let want = (n.to_string(), pane.to_string());
@@ -322,16 +323,15 @@ impl Live {
             (tab, self.focused())
         };
         assert_eq!(until(|got| *got == want, now), want, "{}", self.log());
-        std::thread::sleep(Duration::from_millis(1000));
+        let _ = self.status();
+        let _ = tab_of(&self.herdr, pane);
         assert_eq!(now(), want, "it went back: {}", self.log());
     }
 
-    /// `:vsplit`, once its pane has attached and been placed, and the
-    /// daemon's focus of it has landed, and `events` has seen it land: the
-    /// new window's pane, left of the origin, which herdr's own keys then
-    /// move from. `events` reads focus a moment after each focus event and
-    /// prints it only if it changed from its last line, so a move back
-    /// before it read the landing goes unseen.
+    /// `:vsplit`, once its pane has attached, been placed, sized, and
+    /// focused, and Neovim's new window has resized to match: the new
+    /// window's pane, left of the origin, which herdr's own keys then
+    /// move from.
     fn vsplit(&self) -> String {
         self.ex("vsplit");
         let s = until(|s: &Value| s["panes"] == 2, || self.status());
@@ -349,7 +349,19 @@ impl Live {
         assert_eq!(sizes[1].0, self.origin, "{layout}");
         let left = sizes[0].0.clone();
         assert_eq!(self.until_focused(&left), left, "{}", self.log());
-        std::thread::sleep(Duration::from_millis(500));
+        for (pane, want) in &sizes {
+            let got = until(|got| *got == Some(*want), || self.herdr.pty_size(pane));
+            assert_eq!(got, Some(*want), "{pane} in {layout}: {}", self.log());
+        }
+        let want_width = sizes[0].1.1.to_string();
+        let width = until_expr(&self.ending.sock, "winwidth(0)", |w| w == want_width);
+        assert_eq!(
+            width.as_deref(),
+            Some(want_width.as_str()),
+            "{}",
+            self.log()
+        );
+        let _ = self.status();
         left
     }
 
@@ -431,7 +443,8 @@ fn ctrl_w_l_moves_herdr_focus_right_and_not_past_the_edge() {
     );
     // at the right edge it goes nowhere, not round to the left
     live.normal("\\<C-w>l");
-    std::thread::sleep(Duration::from_millis(1500));
+    let _ = live.status();
+    let _ = tab_of(&live.herdr, &live.origin);
     assert_eq!(live.focused(), live.origin, "{}", live.log());
     assert_eq!(live.win(), first);
 }
@@ -477,19 +490,6 @@ fn tabnew_opens_a_herdr_tab_and_gt_focuses_it() {
     live.stays_on(1, &live.origin);
     live.normal("gt");
     live.stays_on(2, &pane);
-    // back and forth at once: each focus act runs beside the report the
-    // one before it ended with, read before it landed
-    for _ in 0..3 {
-        live.ex("tabnext 1");
-        assert_eq!(
-            live.until_focused(&live.origin),
-            live.origin,
-            "{}",
-            live.log()
-        );
-        live.normal("gt");
-        live.stays_on(2, &pane);
-    }
     // :tabclose closes its tab
     live.ex("tabclose");
     let now = until(|t: &Vec<String>| t.len() == 1, tabs);

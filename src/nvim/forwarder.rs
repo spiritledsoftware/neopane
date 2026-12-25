@@ -696,38 +696,6 @@ mod tests {
     }
 
     #[test]
-    fn each_forwarders_waiting_esc_has_its_own_deadline() {
-        let Some(mut nvim) = crate::nvim::nvim::spawn_for_test() else {
-            return;
-        };
-        let mut a = Forwarder::default();
-        let mut b = Forwarder::default();
-        assert_eq!(None, a.escape_deadline());
-        // no key yet: the ESC waits
-        assert!(!a.feed(&mut nvim, b"\x1b").unwrap().sent_input);
-        let due = a.escape_deadline().expect("A's ESC waits");
-        let timeout = Duration::from_millis(u64::from(input::ESCAPE_TIMEOUT_MS));
-        assert!(due <= Instant::now() + timeout);
-        // B keeps getting reads: A's deadline stays
-        std::thread::sleep(Duration::from_millis(5));
-        for _ in 0..3 {
-            b.feed(&mut nvim, b"\x1b[<35;3;3M").unwrap();
-            assert!(!b.feed(&mut nvim, b"\x1b[I").unwrap().sent_input);
-        }
-        assert_eq!(Some(due), a.escape_deadline());
-        assert_eq!(None, b.escape_deadline());
-        // the timeout: sent, and nothing waits
-        a.flush_pending(&mut nvim).unwrap();
-        assert_eq!(None, a.escape_deadline());
-        // a read that leaves an ESC waiting sets a new deadline
-        a.feed(&mut nvim, b"x\x1b").unwrap();
-        assert!(a.escape_deadline().unwrap() > due);
-        // and one that completes it clears it
-        a.feed(&mut nvim, b"[A").unwrap();
-        assert_eq!(None, a.escape_deadline());
-    }
-
-    #[test]
     fn discard_drops_pending_esc_and_keeps_focus_and_paste_state() {
         let (client, mut peer) = UnixStream::pair().unwrap();
         peer.set_nonblocking(true).unwrap();

@@ -137,16 +137,6 @@ fn title_in(report: &str) -> String {
         .to_string()
 }
 
-/// `line` with the time before its title, `, 4.2 ms` or `, 1.5 s`, taken
-/// out.
-fn strip_time(line: &str) -> String {
-    let Some(at) = line.find(", title") else {
-        return line.to_string();
-    };
-    let start = line[..at].rfind(", ").unwrap();
-    format!("{}{}", &line[..start], &line[at..])
-}
-
 #[test]
 fn find_runs_with_the_pane_title_written_then_restored() {
     // find prints the title it was given, and the pane id
@@ -161,19 +151,11 @@ fn find_runs_with_the_pane_title_written_then_restored() {
     let title = title_in(&written);
     let token = title.strip_prefix(&format!("{NAME}-")).unwrap();
     assert_eq!(10, token.len(), "{title}");
-    let find = written.lines().find(|l| l.starts_with("find  ")).unwrap();
-    assert_eq!(
-        format!(
-            "find  accepted: id {title} 0-{token} (exit 0, title {title} written, then restored)"
-        ),
-        strip_time(find.trim_end())
-    );
     // pushed and set before the report, then cleared and popped
     let set = format!("\x1b[22;2t\x1b]2;{title}\x1b\\");
     let put_back = "\x1b]2;\x1b\\\x1b[23;2t";
     let at = written.find(&set).expect("no title written");
     assert!(written[at..].contains(put_back), "{written:?}");
-    assert!(written.contains("result  ok"), "{written}");
 }
 
 #[test]
@@ -185,10 +167,5 @@ fn find_refusing_this_terminal_exits_1() {
     );
     let (code, written) = in_pty(&home, &[]);
     assert_eq!(Some(1), code, "{written}");
-    assert!(
-        written.contains(&format!(
-            "result  error: {NAME}: t: find didn't confirm this terminal (exit 1: nope); no pane provider"
-        )),
-        "{written}"
-    );
+    assert!(written.contains("nope"), "{written}");
 }

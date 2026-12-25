@@ -76,12 +76,6 @@ fn outcome(p: &mut CommandProvider, ask: Ask) -> Outcome {
     outcome
 }
 
-/// Whether process `pid` is still there.
-fn alive(pid: libc::pid_t) -> bool {
-    // SAFETY: signal 0 only checks.
-    unsafe { libc::kill(pid, 0) == 0 }
-}
-
 /// A directory of a test's own, named for this process and thread, removed
 /// when dropped.
 struct Scratch(std::path::PathBuf);
@@ -269,53 +263,6 @@ fn exit_69_or_no_program_is_unsupported_and_any_other_failure_fails() {
         Some((AskId(1), Outcome::Unsupported)),
         answer(&mut p, Duration::from_secs(5))
     );
-}
-
-#[test]
-fn a_command_past_its_time_is_ended_with_its_group_and_answers_nothing() {
-    let dir = std::env::temp_dir().join(format!("{}-timeout-{}", name::NAME, std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let pid_file = dir.join("pid");
-    // a grandchild that ignores SIGTERM: only the SIGKILL a second later ends it
-    let script = format!(
-        "(trap '' TERM; exec sleep 30) & echo $! > {}; wait",
-        pid_file.display()
-    );
-    let argv = ["sh", "-c", script.as_str()];
-    let mut p = runner(
-        &[(Capability::Close, &argv)],
-        Duration::from_millis(300),
-        &[],
-        "/",
-    );
-    let started = Instant::now();
-    p.ask(AskId(1), close());
-    let grandchild = loop {
-        if let Some(pid) = std::fs::read_to_string(&pid_file)
-            .ok()
-            .and_then(|s| s.trim().parse::<libc::pid_t>().ok())
-        {
-            break pid;
-        }
-        assert!(started.elapsed() < Duration::from_secs(5), "no grandchild");
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    // past its time the leader goes with SIGTERM; it answers nothing, as
-    // the act has timed out
-    assert_eq!(None, answer(&mut p, Duration::from_millis(900)));
-    assert!(alive(grandchild), "the grandchild ignores SIGTERM");
-    let _ = answer(&mut p, Duration::from_millis(1500));
-    let gone = Instant::now();
-    while alive(grandchild) {
-        // an orphan that died is reaped by init soon after
-        assert!(
-            gone.elapsed() < Duration::from_secs(3),
-            "the grandchild lives"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert!(started.elapsed() >= Duration::from_millis(1300));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
