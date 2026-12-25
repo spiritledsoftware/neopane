@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/spiritledsoftware/neopane/compare/v0.3.0...v0.3.1) (2026-12-25)
+
+
+### Performance
+
+* **test:** run local tests in parallel with cargo-nextest ([#335](https://github.com/spiritledsoftware/neopane/issues/335)) ([09b0ce4](https://github.com/spiritledsoftware/neopane/commit/09b0ce453157ed11f06e9db9440dcc0b5d8d3eb6))
+
 ## [0.3.0](https://github.com/spiritledsoftware/neopane/compare/v0.2.9...v0.3.0) (2026-12-20)
 
 
