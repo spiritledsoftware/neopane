@@ -18,11 +18,11 @@ mise exec rust@stable -- cargo install cargo-nextest --locked
 # `scripts/install-*.sh` pin the versions and checksums of the pane-provider test tools
 # that CI installs (Neovim 0.12+, zellij, herdr, hc, tern), so they are listed as lockfiles:
 # bumping one rebuilds the Deps Snapshot with the new tool. The tools install under
-# `$HOME/.local/neopane-ci-tools` and are symlinked into `$HOME/.local/bin` so they work
-# on non-root Daytona sandboxes (on Linux, `install-hc.sh` installs a plain `herdr-core`
-# even under `$HOME`). Note: offrig's curated Ubuntu 24.04 base image does not include
-# `$HOME/.local/bin` on `PATH` by default, so prepend it when running tests if your
-# provider doesn't add it. tmux comes from apt instead (`[env] packages`), as in CI on Linux.
+# `${CARGO_HOME:-$HOME/.cargo}/neopane-ci-tools` and are symlinked into
+# `${CARGO_HOME:-$HOME/.cargo}/bin`, which offrig's curated base image chowns to the
+# non-root sandbox user and includes on default `PATH` (on Linux, `install-hc.sh` installs
+# a plain `herdr-core` even under `$HOME`). tmux comes from apt instead (`[env] packages`),
+# as in CI on Linux.
 lockfiles = [
   "Cargo.lock",
   "scripts/install-nvim.sh",
@@ -33,18 +33,19 @@ lockfiles = [
 ]
 command = """
 cargo fetch --locked &&
-tools="$HOME/.local/neopane-ci-tools" &&
-mkdir -p "$HOME/.local/bin" &&
+tools="${CARGO_HOME:-$HOME/.cargo}/neopane-ci-tools" &&
+bin_dir="${CARGO_HOME:-$HOME/.cargo}/bin" &&
+mkdir -p "$bin_dir" &&
 scripts/install-nvim.sh "$tools/nvim" &&
 scripts/install-zellij.sh "$tools/zellij" &&
 scripts/install-herdr.sh "$tools/herdr" &&
 scripts/install-hc.sh "$tools/hc" &&
 scripts/install-tern.sh "$tools/tern" &&
-ln -sf "$tools/nvim/bin/nvim" "$HOME/.local/bin/nvim" &&
-ln -sf "$tools/zellij/zellij" "$HOME/.local/bin/zellij" &&
-ln -sf "$tools/herdr/herdr" "$HOME/.local/bin/herdr" &&
-ln -sf "$tools/hc/hc" "$HOME/.local/bin/hc" &&
-ln -sf "$tools/tern/tern" "$HOME/.local/bin/tern"
+ln -sf "$tools/nvim/bin/nvim" "$bin_dir/nvim" &&
+ln -sf "$tools/zellij/zellij" "$bin_dir/zellij" &&
+ln -sf "$tools/herdr/herdr" "$bin_dir/herdr" &&
+ln -sf "$tools/hc/hc" "$bin_dir/hc" &&
+ln -sf "$tools/tern/tern" "$bin_dir/tern"
 """
 
 [sync]
