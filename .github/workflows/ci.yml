@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -44,7 +45,12 @@ jobs:
             echo "run_macos=false" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
-          if [ "${IS_RELEASE_PLEASE}" = "true" ]; then
+          if [ "${IS_DRAFT}" = "true" ]; then
+            # Drafts change before review; ready_for_review re-runs the workflow.
+            echo "run_macos=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          if [ "${IS_BOT_BUMP}" = "true" ]; then
             echo "run_macos=false" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
@@ -62,7 +68,8 @@ jobs:
           fi
         env:
           EVENT_NAME: ${{ github.event_name }}
-          IS_RELEASE_PLEASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.user.type == 'Bot' }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+          IS_BOT_BUMP: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'release-please--') || startsWith(github.head_ref, 'dependabot/')) && github.event.pull_request.user.type == 'Bot' }}
 
   test-linux:
     name: fmt, clippy, test (Linux)
@@ -89,25 +96,25 @@ jobs:
   # When skipped via `if:`, GitHub reports the check as skipped, which satisfies the ruleset.
   test-macos:
     name: fmt, clippy, test (stable)
-    needs: changes
+    # Gated behind test-linux so a PR that fails fmt, clippy or the tests
+    # burns zero Blacksmith macOS minutes: it never reaches this job.
+    needs: [changes, test-linux]
     if: needs.changes.outputs.run_macos == 'true'
-    runs-on: macos-latest
+    runs-on: blacksmith-6vcpu-macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # clippy and the doctests run on Linux already (test-linux, msrv): they
+      # check the source, not the platform, so only nextest spends macOS minutes.
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
       - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/setup-test-tools
-      - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo nextest run --profile ci --locked
-      - run: cargo test --doc --locked
 
   # On Linux: the toolchain is what it checks, and macOS runners can be
   # scarce enough that a required job waits for one in vain
