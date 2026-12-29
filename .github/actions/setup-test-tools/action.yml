@@ -56,6 +56,25 @@ runs:
         export HOMEBREW_NO_AUTO_UPDATE=1
         export HOMEBREW_NO_INSTALL_CLEANUP=1
 
+        tmux_ge_3_8() {
+          local ver="${1:-}"
+          if [[ "$ver" =~ ([0-9]+)\.([0-9]+) ]]; then
+            local major="${BASH_REMATCH[1]}"
+            local minor="${BASH_REMATCH[2]}"
+            (( 10#$major > 3 || (10#$major == 3 && 10#$minor >= 8) ))
+          else
+            return 1
+          fi
+        }
+
+        tmux_is_ge_3_8() {
+          local bin ver
+          bin=$(command -v tmux 2>/dev/null || true)
+          [ -n "$bin" ] || return 1
+          ver=$("$bin" -V 2>/dev/null || true)
+          tmux_ge_3_8 "$ver"
+        }
+
         install_tmux() {
           if brew list --formula tmux >/dev/null 2>&1; then
             brew upgrade tmux || true
@@ -64,13 +83,18 @@ runs:
           fi
         }
 
-        if ! install_tmux; then
+        if ! install_tmux || ! tmux_is_ge_3_8; then
           unset HOMEBREW_NO_AUTO_UPDATE HOMEBREW_NO_INSTALL_FROM_API
           brew update
-          install_tmux
+          brew upgrade tmux || brew install tmux
         fi
 
         tmux_src=$(command -v tmux)
+        tmux_ver=$("$tmux_src" -V)
+        if ! tmux_ge_3_8 "$tmux_ver"; then
+          echo "::error::Installed tmux ($tmux_ver) is older than 3.8"
+          exit 1
+        fi
         dest=/tmp/neopane-ci-tools/tmux
         mkdir -p "$dest/bin" "$dest/lib"
         cp -L "$tmux_src" "$dest/bin/tmux"
