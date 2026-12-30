@@ -149,8 +149,8 @@ jobs:
           )
         )
       }}
-    runs-on: blacksmith-6vcpu-macos-15
-    timeout-minutes: 20
+    runs-on: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'blacksmith')) && 'blacksmith-6vcpu-macos-15' || 'macos-15' }}
+    timeout-minutes: 25
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
@@ -163,7 +163,7 @@ jobs:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release-macos
+          key: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'blacksmith')) && 'release-macos-blacksmith' || 'release-macos-gha' }}
       - name: Check the tag is the crate's version
         if: inputs.tag != ''
         run: |

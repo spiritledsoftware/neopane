@@ -97,11 +97,11 @@ jobs:
   test-macos:
     name: fmt, clippy, test (stable)
     # Gated behind test-linux so a PR that fails fmt, clippy or the tests
-    # burns zero Blacksmith macOS minutes: it never reaches this job.
+    # burns zero macOS minutes: it never reaches this job.
     needs: [changes, test-linux]
     if: needs.changes.outputs.run_macos == 'true'
-    runs-on: blacksmith-6vcpu-macos-latest
-    timeout-minutes: 15
+    runs-on: ${{ (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'blacksmith')) && 'blacksmith-6vcpu-macos-latest' || 'macos-15' }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
@@ -113,6 +113,8 @@ jobs:
         with:
           tool: nextest
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'blacksmith')) && 'blacksmith-macos-ci' || 'gha-macos-ci' }}
       - uses: ./.github/actions/setup-test-tools
       - run: cargo nextest run --profile ci --locked
 
