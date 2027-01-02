@@ -234,7 +234,7 @@ impl Running {
             // it exited, or closed fd 4 before exiting: wait for its exit
             // without reaping it, so its group is still ours to kill
             Err(None) => {
-                wait_until_exited(&mut self.child, deadline);
+                wait_until_exited(&self.child, deadline);
                 self.kill_group()
             }
         };
@@ -269,9 +269,10 @@ fn complete(bytes: &[u8]) -> Option<&[u8]> {
 
 /// Waits until `child` has exited or `deadline` has passed, without
 /// reaping it: its process group stays ours to signal until [`Running::kill_group`].
-fn wait_until_exited(child: &mut Child, deadline: Instant) {
+fn wait_until_exited(child: &Child, deadline: Instant) {
     let pid = child.id() as libc::id_t;
     loop {
+        // SAFETY: zeroed siginfo_t is valid; waitid writes it.
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
         // SAFETY: pid is our unreaped child, info is a valid siginfo_t, and
         // WNOWAIT leaves the child for `kill_group` to reap.
@@ -283,8 +284,15 @@ fn wait_until_exited(child: &mut Child, deadline: Instant) {
                 libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
             )
         };
-        if r == 0 && (unsafe { info.si_pid() }) != 0 {
-            return;
+        if r < 0 {
+            if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                return;
+            }
+        } else if r == 0 {
+            // SAFETY: waitid wrote a valid siginfo_t for our child.
+            if unsafe { info.si_pid() } != 0 {
+                return;
+            }
         }
         if Instant::now() >= deadline {
             return;

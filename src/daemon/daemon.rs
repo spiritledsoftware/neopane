@@ -1279,11 +1279,11 @@ impl Daemon {
             p.neovim_window_handle = Some(win);
         }
         self.changes.forget_split(win);
+        self.pending_sizes.retain(|&(w, ..)| w != win);
         if let Some((_, cols, rows)) = size
             && self.panes.by_id(id).unwrap().shows(win)
         {
             self.resize_in_layout(id, win, cols, rows);
-            self.pending_sizes.retain(|&(w, ..)| w != win);
         }
         true
     }

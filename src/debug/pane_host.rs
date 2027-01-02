@@ -312,13 +312,16 @@ mod tests {
     use super::*;
     use crate::daemon::fdpass;
 
-    fn open_fds() -> Vec<i32> {
-        (0..1024)
-            .filter(|&fd| {
-                // SAFETY: fcntl only inspects the fd number.
-                (unsafe { libc::fcntl(fd, libc::F_GETFD) }) >= 0
-            })
-            .collect()
+    /// Whether the pty `master` has hung up: its last slave fd is closed.
+    fn pty_hung_up(master: i32) -> bool {
+        let mut fds = [libc::pollfd {
+            fd: master,
+            events: libc::POLLIN,
+            revents: 0,
+        }];
+        // SAFETY: one valid pollfd; poll only reads the pty master's state.
+        let r = unsafe { libc::poll(fds.as_mut_ptr(), 1, 0) };
+        r > 0 && (fds[0].revents & libc::POLLHUP) != 0
     }
 
     #[test]
@@ -338,9 +341,8 @@ mod tests {
         // hangs up before reading the accept: the accept write fails
         drop(client);
         let event_loop = Loop::init().unwrap();
-        let before = open_fds();
         assert!(host.accept(&event_loop, &server).is_err());
-        assert_eq!(before, open_fds(), "the handed-over terminal leaked");
+        assert!(pty_hung_up(master), "the handed-over terminal leaked");
         // SAFETY: closing the test pty's master.
         unsafe { libc::close(master) };
         let _ = std::fs::remove_file(&path);
