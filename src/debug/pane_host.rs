@@ -169,11 +169,11 @@ impl PaneHost {
             let m = format!("pane {pane} can't be attached");
             return refuse(a.stream, End::refusal(reason, m));
         }
-        let tty = a.tty.expect("checked").into_raw_fd();
-        // its helper put it in raw mode
-        let term = Terminal::new(tty);
+        let tty = a.tty.expect("checked");
         attach_conn::send_accept(&a.stream, &self.name, "")?;
         a.stream.set_nonblocking(true)?;
+        // its helper put it in raw mode
+        let term = Terminal::new(tty.into_raw_fd());
         self.panes[i] = Some(Pane {
             id: pane,
             stream: a.stream,
@@ -305,4 +305,46 @@ fn close(slot: &mut Option<Pane>, event_loop: Option<&Loop>) {
 fn close_fd(fd: i32) {
     // SAFETY: closing an fd this module owns.
     unsafe { libc::close(fd) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::daemon::fdpass;
+
+    /// Whether the pty `master` has hung up: its last slave fd is closed.
+    fn pty_hung_up(master: i32) -> bool {
+        let mut fds = [libc::pollfd {
+            fd: master,
+            events: libc::POLLIN,
+            revents: 0,
+        }];
+        // SAFETY: one valid pollfd; poll only reads the pty master's state.
+        let r = unsafe { libc::poll(fds.as_mut_ptr(), 1, 0) };
+        r > 0 && (fds[0].revents & libc::POLLHUP) != 0
+    }
+
+    #[test]
+    fn a_failed_accept_closes_the_handed_over_terminal() {
+        let path =
+            std::env::temp_dir().join(format!("{NAME}-panehost-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let server = UnixListener::bind(&path).unwrap();
+        let mut host = PaneHost::new(0, "test");
+        let pane = host.mint();
+        let (master, slave) = crate::daemon::surface::open_pty(80, 24);
+        let client = UnixStream::connect(&path).unwrap();
+        let hello = attach_conn::requested_hello(pane, attach_conn::test_terminal(80, 24));
+        fdpass::send(&client, &hello, slave).unwrap();
+        // SAFETY: our copy of the slave, passed to the host.
+        unsafe { libc::close(slave) };
+        // hangs up before reading the accept: the accept write fails
+        drop(client);
+        let event_loop = Loop::init().unwrap();
+        assert!(host.accept(&event_loop, &server).is_err());
+        assert!(pty_hung_up(master), "the handed-over terminal leaked");
+        // SAFETY: closing the test pty's master.
+        unsafe { libc::close(master) };
+        let _ = std::fs::remove_file(&path);
+    }
 }

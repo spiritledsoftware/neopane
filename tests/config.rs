@@ -4,7 +4,7 @@
 
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -251,18 +251,9 @@ fn running(pid: i32) -> bool {
     !stat.is_empty() && !stat.starts_with('Z')
 }
 
-#[test]
-fn nothing_the_config_starts_outlives_it() {
-    let f = Fixture::new(
-        "os.execute('sleep 30 & echo $! > pid') \
-         print(os.execute('kill -0 $(cat pid)')) \
-         return { provider = function() return 'rex' end }",
-    );
-    let outcome = f.run();
-    assert!(outcome.answer.is_ok());
-    // it ran while the config did
-    assert_eq!(outcome.printed, ["0"]);
-    let pid: i32 = std::fs::read_to_string(f.dir.join("pid"))
+/// Waits for the background `sleep` pid written in `dir` to be gone.
+fn assert_pid_exits(dir: &Path) {
+    let pid: i32 = std::fs::read_to_string(dir.join("pid"))
         .unwrap()
         .trim()
         .parse()
@@ -276,4 +267,26 @@ fn nothing_the_config_starts_outlives_it() {
         alive = running(pid);
     }
     assert!(!alive, "sleep {pid} outlived the config");
+}
+
+#[test]
+fn a_config_that_exits_before_answering_keeps_its_status_and_ends_what_it_started() {
+    let f = Fixture::new("os.execute('sleep 30 4>&- >/dev/null 2>&1 & echo $! > pid') os.exit(7)");
+    let outcome = f.run();
+    assert_eq!(outcome.answer, Err(config::Failure::Exited(7)));
+    assert_pid_exits(&f.dir);
+}
+
+#[test]
+fn nothing_the_config_starts_outlives_it() {
+    let f = Fixture::new(
+        "os.execute('sleep 30 & echo $! > pid') \
+         print(os.execute('kill -0 $(cat pid)')) \
+         return { provider = function() return 'rex' end }",
+    );
+    let outcome = f.run();
+    assert!(outcome.answer.is_ok());
+    // it ran while the config did
+    assert_eq!(outcome.printed, ["0"]);
+    assert_pid_exits(&f.dir);
 }

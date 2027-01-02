@@ -2,7 +2,6 @@
 //! Encoding: each function writes one value. Arrays and maps write only a
 //! header; the caller writes the items after.
 //! Decoding: `Decoder` turns bytes into tokens, in the design of libmpack.
-// needs review
 
 /// Decoding errors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

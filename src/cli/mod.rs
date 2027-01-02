@@ -797,9 +797,30 @@ fn daemon(words: &[OsString]) -> Result<Command, UsageError> {
     })
 }
 
+/// Whether `words` name the hidden `--pane` option. Words after `--` are
+/// files, and an option's value is never an option.
+fn asks_pane(words: &[OsString]) -> bool {
+    let mut i = 0;
+    while let Some(word) = words.get(i) {
+        if word.as_encoded_bytes() == b"--" {
+            return false;
+        }
+        if long_option(word, &["--pane"]).is_some() {
+            return true;
+        }
+        if let Some((_, None)) =
+            long_option(word, &["--name", "--address", "--provider", "--transport"])
+        {
+            i += 1;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// `attach`'s words: the hidden `--pane` form, else a self-attach.
 fn attach(words: &[OsString]) -> Result<Command, UsageError> {
-    if !words.iter().any(|w| long_option(w, &["--pane"]).is_some()) {
+    if !asks_pane(words) {
         return attach_self(words);
     }
     let only =

@@ -714,7 +714,7 @@ fn starting_status(address: &super::dir::Address, log: &str) -> crate::attach::S
         dir: std::env::current_dir()
             .ok()
             .map(|d| d.into_os_string().into_encoded_bytes()),
-        ..attach_conn::idle_status(address, log)
+        ..attach_conn::idle_status(address, log, false)
     }
 }
 
