@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.3](https://github.com/spiritledsoftware/neopane/compare/v0.3.2...v0.3.3) (2027-01-02)
+
+
+### Bug Fixes
+
+* **input:** discard DCS replies, drop kitty functional releases, validate UTF-8 ([#356](https://github.com/spiritledsoftware/neopane/issues/356)) ([7e2e32a](https://github.com/spiritledsoftware/neopane/commit/7e2e32a570f5e1ce9c2727e938d02668629490ce)), refs [#355](https://github.com/spiritledsoftware/neopane/issues/355)
+
 ## [0.3.2](https://github.com/spiritledsoftware/neopane/compare/v0.3.1...v0.3.2) (2027-01-02)
 
 
