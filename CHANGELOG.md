@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.2](https://github.com/spiritledsoftware/neopane/compare/v0.3.1...v0.3.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* resolve verified medium daemon, config, debug, CLI, and Lua bugs ([#349](https://github.com/spiritledsoftware/neopane/issues/349)) ([86644bb](https://github.com/spiritledsoftware/neopane/commit/86644bb4726c40a09b271b349aed60954b5b3866)), refs [#345](https://github.com/spiritledsoftware/neopane/issues/345)
+
+
+### Documentation
+
+* fix documentation drift across repo docs ([#342](https://github.com/spiritledsoftware/neopane/issues/342)) ([ad6e7fd](https://github.com/spiritledsoftware/neopane/commit/ad6e7fd2c79695121603fb499fef8b8014f9c953))
+* trim AGENTS.md via progressive disclosure ([#353](https://github.com/spiritledsoftware/neopane/issues/353)) ([a300e92](https://github.com/spiritledsoftware/neopane/commit/a300e926077e4826dd9be8d9bcdaec6a42b32596))
+
 ## [0.3.1](https://github.com/spiritledsoftware/neopane/compare/v0.3.0...v0.3.1) (2026-12-25)
 
 
