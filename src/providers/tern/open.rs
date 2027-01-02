@@ -17,7 +17,7 @@ use super::structure::{
     Dir, SplitPlacement, check_splittable, find_pane, open_tab_after, pane_cwd, parse_structure,
     split_beside,
 };
-use super::{Failure, cleanup_kill, parse_pane_id, swap_cas_from};
+use super::{Failure, cleanup_kill, parse_pane_id, swap_cas};
 use crate::providers::builtin::Given;
 
 /// Budget for `open_beside` and `open_tab_page`, of their 5 s timeout,
@@ -110,7 +110,7 @@ fn spawn_and_commit(
     attach: &[String],
     cols: u32,
     rows: u32,
-    edit: impl FnMut(&mut Value) -> Result<(), String>,
+    mut edit: impl FnMut(&mut Value) -> Result<(), String>,
 ) -> Result<(), Failure> {
     let (program, args) = attach
         .split_first()
@@ -130,7 +130,10 @@ fn spawn_and_commit(
         if let Some(err) = daemon.take_failed(pane) {
             return Err(format!("Tern couldn't spawn pane {pane}: {err}"));
         }
-        swap_cas_from(daemon, Some(fence), edit)
+        swap_cas(daemon, Some(fence), |structure, _| {
+            edit(structure)?;
+            Ok(true)
+        })
     })();
 
     if let Err(why) = commit {

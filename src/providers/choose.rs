@@ -273,6 +273,30 @@ pub(crate) fn choose_by<'a>(file: Option<&'a ConfigFile>, hint: Option<&str>) ->
     }
 }
 
+/// The config child's environment, from the attach's environment `env`.
+pub(crate) fn child_env(env: &Env) -> Vec<(OsString, OsString)> {
+    commands_env(env)
+        .into_iter()
+        .map(|(k, v)| (OsString::from_vec(k), OsString::from_vec(v)))
+        .collect()
+}
+
+/// The request that runs config `file` for `attach`.
+pub(crate) fn config_request(file: &Path, attach: config::Attach) -> config::Request {
+    config::Request {
+        file: file.as_os_str().as_bytes().to_vec(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        attach,
+        time: config::TIME,
+    }
+}
+
+/// `file`'s name, for messages, or the default config file's.
+pub(crate) fn config_file_name(file: &Path) -> std::borrow::Cow<'_, str> {
+    file.file_name()
+        .map_or_else(|| config::FILE_NAME.into(), |n| n.to_string_lossy())
+}
+
 /// What the log and the Neovim warning say of a config file
 /// `$<NAME>_CONFIG` names that isn't there.
 pub(crate) fn missing_line(file: &Path) -> String {
@@ -307,16 +331,8 @@ impl ConfigRun {
     pub(crate) fn start(exe: &Path, file: &Path, attach: config::Attach) -> std::io::Result<Self> {
         let (done, tell_done) = std::io::pipe()?;
         let (tell, outcome) = mpsc::channel();
-        let env: Vec<(OsString, OsString)> = commands_env(&attach.env)
-            .into_iter()
-            .map(|(k, v)| (OsString::from_vec(k), OsString::from_vec(v)))
-            .collect();
-        let request = config::Request {
-            file: file.as_os_str().as_bytes().to_vec(),
-            version: env!("CARGO_PKG_VERSION").into(),
-            attach,
-            time: config::TIME,
-        };
+        let env = child_env(&attach.env);
+        let request = config_request(file, attach);
         let exe = exe.to_path_buf();
         let group = Arc::new(AtomicI32::new(0));
         let its_group = group.clone();
@@ -387,9 +403,7 @@ pub(crate) fn by_config(
     exe: &Path,
     connect: &mut Connect,
 ) -> (Chosen, Option<String>) {
-    let file_name = file
-        .file_name()
-        .map_or_else(|| config::FILE_NAME.into(), |n| n.to_string_lossy());
+    let file_name = config_file_name(file);
     outcome.log();
     log_info!(
         "{NAME} daemon: config: ran {} in {:.1} ms",

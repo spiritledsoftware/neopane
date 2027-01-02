@@ -20,8 +20,8 @@ use serde_json::json;
 use super::core::Core;
 use super::doc::spaces_of;
 use super::{
-    BLOCK_TIME, CLEANUP_TIME, Failure, Opened, act, block_of, cleanup_kill, kill, methods, needs,
-    noted, refused, window_of,
+    BLOCK_TIME, CLEANUP_TIME, Failure, act, block_of, cleanup_kill, kill, methods, needs, noted,
+    refused, window_of,
 };
 use crate::config::Capability;
 use crate::providers::builtin::Given;
@@ -33,36 +33,11 @@ const OPEN_TIME: Duration = Duration::from_millis(4000);
 /// shell is killed, leaving the attach alone.
 const SPLIT_SIDE: &str = "right";
 
-/// What an open has, for each part.
-#[derive(Debug, Clone, Copy)]
-struct Times {
-    /// For all of it.
-    open: Duration,
-    /// After a failure, for killing what it made.
-    cleanup: Duration,
-    /// The most a block is waited for in the doc.
-    block: Duration,
-}
-
 /// `open_tab_page`: the attach's terminal, or why there's none.
 pub(super) fn open_tab_page(given: &Given) -> Result<String, Failure> {
-    let times = Times {
-        open: OPEN_TIME,
-        cleanup: CLEANUP_TIME,
-        block: BLOCK_TIME,
-    };
-    let opened = open_tab_page_within(given, times)?;
-    for why in &opened.warnings {
-        eprintln!("herdr-app open_tab_page: {why}");
-    }
-    Ok(opened.terminal)
-}
-
-/// `open_tab_page`, having `times`.
-fn open_tab_page_within(given: &Given, times: Times) -> Result<Opened, Failure> {
     let origin = given.text("origin")?;
     let argv = given.attach_strings("herdr-app")?;
-    let mut core = Core::of(given, times.open)?;
+    let mut core = Core::of(given, OPEN_TIME)?;
     let window = window_of(given)?;
     needs(&core, methods(Capability::OpenTabPage), || {
         Ok(window.clone())
@@ -89,13 +64,13 @@ fn open_tab_page_within(given: &Given, times: Times) -> Result<Opened, Failure> 
     let mut warnings = Vec::new();
     let undo = |core: &Core, terminal: &str, failure: Failure, warnings: &[String]| {
         let mut notes = Vec::new();
-        if let Err(why) = cleanup_kill(core, terminal, times.cleanup) {
+        if let Err(why) = cleanup_kill(core, terminal, CLEANUP_TIME) {
             notes.push(format!("{terminal} is left: {why}"));
         }
         notes.extend_from_slice(warnings);
         noted(failure, &notes)
     };
-    let shell_pane = match block_of(&mut core, &shell, times.block) {
+    let shell_pane = match block_of(&mut core, &shell, BLOCK_TIME) {
         Ok((pane, _)) => pane,
         Err(unshown) => return Err(undo(&core, &shell, unshown.into(), &warnings)),
     };
@@ -118,8 +93,13 @@ fn open_tab_page_within(given: &Given, times: Times) -> Result<Opened, Failure> 
             r.why
         ));
     }
-    match block_of(&mut core, &terminal, times.block) {
-        Ok(_) => Ok(Opened { terminal, warnings }),
+    match block_of(&mut core, &terminal, BLOCK_TIME) {
+        Ok(_) => {
+            for why in &warnings {
+                eprintln!("herdr-app open_tab_page: {why}");
+            }
+            Ok(terminal)
+        }
         Err(unshown) => Err(undo(&core, &terminal, unshown.into(), &warnings)),
     }
 }

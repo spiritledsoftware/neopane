@@ -951,6 +951,18 @@ mod tests {
         (base, claimed)
     }
 
+    /// Drains pty `master` in a thread of its own until it closes, closing
+    /// it.
+    fn drain_pty(master: RawFd) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            // SAFETY: `buf` is valid for its length.
+            while unsafe { libc::read(master, buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
+            // SAFETY: closing the pty's master.
+            unsafe { libc::close(master) };
+        })
+    }
+
     /// The launcher, for a test: connects to the daemon's socket as soon as it
     /// listens, and hands over a pseudo-terminal's slave as its pane.
     fn fake_launcher_ready(address: &Address, slave: RawFd) -> Result<UnixStream> {
@@ -995,13 +1007,7 @@ mod tests {
 
         // the pane neopane was run in, read until it closes
         let (master, slave) = crate::daemon::surface::open_pty(80, 24);
-        let reader = std::thread::spawn(move || {
-            let mut buf = [0u8; 4096];
-            // SAFETY: `buf` is valid for its length.
-            while unsafe { libc::read(master, buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
-            // SAFETY: closing the pty's master.
-            unsafe { libc::close(master) };
-        });
+        let reader = drain_pty(master);
         let mut launcher: Option<UnixStream> = None;
 
         // a plugin that detaches once windows.lua runs and the daemon is
@@ -1056,13 +1062,7 @@ mod tests {
         let (_base, dir) = test_dir();
         let address = dir.address();
         let (master, slave) = crate::daemon::surface::open_pty(80, 24);
-        let reader = std::thread::spawn(move || {
-            let mut buf = [0u8; 4096];
-            // SAFETY: `buf` is valid for its length.
-            while unsafe { libc::read(master, buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
-            // SAFETY: closing the pty's master.
-            unsafe { libc::close(master) };
-        });
+        let reader = drain_pty(master);
         let mut launcher: Option<UnixStream> = None;
         let plugin = format!(
             "lua local t = vim.uv.new_timer() \

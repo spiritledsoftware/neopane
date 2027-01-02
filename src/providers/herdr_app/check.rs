@@ -17,28 +17,13 @@ use crate::providers::command::commands_env;
 /// What the Herdr app is, for an attach with `attach`'s environment, whose
 /// table runs the built-in for capabilities `uses`.
 pub(crate) fn probe(attach: &Attach, uses: &[Capability]) -> HerdrAppReport {
-    probe_within(attach, uses, TIME, VERSION_TIME)
-}
-
-/// The most of the probe's time `herdr-app --version` has: a hung one
-/// leaves the window and core the rest.
-const VERSION_TIME: Duration = Duration::from_millis(500);
-
-/// `probe`, all of it having `time`, and `herdr-app --version` at most
-/// `version_time` of it.
-fn probe_within(
-    attach: &Attach,
-    uses: &[Capability],
-    time: Duration,
-    version_time: Duration,
-) -> HerdrAppReport {
-    let due = Instant::now() + time;
+    let due = Instant::now() + TIME;
     let shown = |v: &[u8]| String::from_utf8_lossy(v).into_owned();
     let window = Window::within(commands_env(&attach.env));
     let (path, version, answers) = match &window {
         Ok(w) => (
             Ok(w.path().display().to_string()),
-            w.version(due.min(Instant::now() + version_time)).ok(),
+            w.version(due.min(Instant::now() + VERSION_TIME)).ok(),
             w.status(due).map(|_| ()).map_err(String::from),
         ),
         Err(why) => (Err(why.clone()), None, Err(why.clone())),
@@ -86,6 +71,10 @@ fn probe_within(
         missing,
     }
 }
+
+/// The most of the probe's time `herdr-app --version` has: a hung one
+/// leaves the window and core the rest.
+const VERSION_TIME: Duration = Duration::from_millis(500);
 
 /// What `provider check` learned of the Herdr app.
 #[derive(Debug, Clone, PartialEq)]

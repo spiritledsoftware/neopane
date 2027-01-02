@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use super::daemon::Daemon;
 use super::structure::{Dir, focus_pane, neighbor_by, tab_pips};
-use super::{Failure, parse_pane_id, swap_cas_maybe};
+use super::{Failure, parse_pane_id, swap_cas};
 use crate::providers::builtin::Given;
 
 /// Budget for `focus` and `focus_direction`, of their 2 s timeout.
@@ -26,7 +26,7 @@ const FOCUS_TIME: Duration = Duration::from_millis(1500);
 pub(super) fn focus(given: &Given) -> Result<(), Failure> {
     let terminal = parse_pane_id(&given.text("terminal")?)?;
     let mut daemon = Daemon::ready(given, FOCUS_TIME)?;
-    swap_cas_maybe(&mut daemon, |structure| {
+    swap_cas(&mut daemon, None, |structure, _| {
         focus_pane(structure, terminal)?;
         Ok(true)
     })?;
@@ -37,20 +37,10 @@ pub(super) fn focus(given: &Given) -> Result<(), Failure> {
 /// at Tern tab edges.
 pub(super) fn focus_direction(given: &Given) -> Result<(), Failure> {
     let dir = Dir::parse(&given.text("direction")?)?;
-    let raw_count = given.var("count").unwrap_or_default();
-    let count: u32 = std::str::from_utf8(&raw_count)
-        .ok()
-        .and_then(|c| c.parse().ok())
-        .filter(|c| (1..=20).contains(c))
-        .ok_or_else(|| {
-            Failure::Failed(format!(
-                "COUNT {:?} isn't 1 to 20",
-                String::from_utf8_lossy(&raw_count)
-            ))
-        })?;
+    let count = given.count().map_err(Failure::Failed)?;
 
     let mut daemon = Daemon::ready(given, FOCUS_TIME)?;
-    swap_cas_maybe(&mut daemon, |structure| {
+    swap_cas(&mut daemon, None, |structure, _| {
         let Some(landed) = step_direction(structure, dir, count)? else {
             return Ok(false);
         };

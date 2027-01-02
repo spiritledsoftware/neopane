@@ -2,22 +2,11 @@
 //! a pane of a private tmux server, with no config, gives each Neovim
 //! window a tmux pane of its own.
 
-use std::time::{Duration, Instant};
+use std::ops::Deref;
+use std::time::Duration;
 
 mod support;
 use support::*;
-
-/// Waits up to 20 s for `f` to make `want` true; what it last made.
-fn until<T>(want: impl Fn(&T) -> bool, f: impl Fn() -> T) -> T {
-    let due = Instant::now() + Duration::from_secs(20);
-    loop {
-        let got = f();
-        if want(&got) || Instant::now() > due {
-            return got;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-}
 
 #[test]
 fn in_a_tmux_pane_a_split_opens_a_tmux_pane_and_close_removes_it() {
@@ -343,10 +332,17 @@ fn in_tmux_3_8_select_pane_moves_neovims_current_window_and_no_client_is_added()
 /// A daemon in a pane of a private tmux server, with no config, and a
 /// client attached to it: everything ends as it drops.
 struct Live {
-    ending: Ending,
-    _client: TmuxClient,
+    base: support::LiveBase,
+    _client: PtyClient,
     tmux: TmuxServer,
-    tmp: std::path::PathBuf,
+}
+
+impl Deref for Live {
+    type Target = support::LiveBase;
+
+    fn deref(&self) -> &support::LiveBase {
+        &self.base
+    }
 }
 
 impl Live {
@@ -369,14 +365,9 @@ impl Live {
         let client = tmux.attached();
         let sock = base_of(&tmp).join("work/nvim.sock");
         let live = Live {
-            ending: Ending {
-                sock,
-                helpers: Vec::new(),
-                tmp: tmp.clone(),
-            },
+            base: support::LiveBase::new(sock, tmp),
             _client: client,
             tmux,
-            tmp,
         };
         let answered = until_expr(&live.ending.sock, "1", |_| true);
         assert!(
@@ -391,25 +382,6 @@ impl Live {
         );
         assert_eq!(s["provider"], "tmux", "{}", live.log());
         Some(live)
-    }
-
-    fn log(&self) -> String {
-        std::fs::read_to_string(base_of(&self.tmp).join("work/log")).unwrap_or_default()
-    }
-
-    fn status(&self) -> serde_json::Value {
-        json(&under(&self.tmp, &["status", "--json", "--name", "work"]))
-    }
-
-    /// Runs `cmd` in Neovim, as `:execute` does.
-    fn ex(&self, cmd: &str) {
-        remote_expr(&self.ending.sock, &format!("execute('{cmd}')")).unwrap();
-    }
-
-    /// Types `keys` in Neovim's Normal mode, mappings and all, `\<C-w>`
-    /// as Vim's double-quoted strings read it.
-    fn normal(&self, keys: &str) {
-        remote_expr(&self.ending.sock, &format!("execute(\"normal {keys}\")")).unwrap();
     }
 
     /// The tmux window and pane the client shows.
@@ -428,13 +400,9 @@ impl Live {
     /// before the act landed mustn't send either back.
     fn stays_on(&self, n: u32, shown: &str) {
         let want = (n.to_string(), shown.to_string());
-        let now = || {
-            let tab = remote_expr(&self.ending.sock, "tabpagenr()").unwrap_or_default();
-            (tab, self.shown())
-        };
-        assert_eq!(until(|got| *got == want, now), want, "{}", self.log());
-        std::thread::sleep(Duration::from_millis(500));
-        assert_eq!(now(), want, "it went back: {}", self.log());
+        let now = || (self.tab(), self.shown());
+        self.base
+            .stays_on(want, now, || std::thread::sleep(Duration::from_millis(500)));
     }
 
     /// `:vsplit`, once its pane has attached and been placed: the new

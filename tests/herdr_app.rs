@@ -18,18 +18,6 @@ use serde_json::{Value, json};
 mod support;
 use support::*;
 
-/// Waits up to 30 s for `f` to make `want` true; what it last made.
-fn until<T>(want: impl Fn(&T) -> bool, f: impl Fn() -> T) -> T {
-    let due = Instant::now() + Duration::from_secs(30);
-    loop {
-        let got = f();
-        if want(&got) || Instant::now() > due {
-            return got;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-}
-
 /// A program that runs until it is killed, for a terminal to hold.
 const IDLE: &[&str] = &["/bin/sleep", "100000"];
 
@@ -704,17 +692,21 @@ fn in_a_pane_a_split_opens_a_pane_running_the_attach_and_close_kills_it() {
     let status = || json(&under(&tmp, &["status", "--json", "--name", "work"]));
 
     until_expr(&sock, "1", |_| true).expect("work's Neovim never answered");
-    let s = until(|s: &Value| s["provider"] == "herdr-app", status);
+    let s = until_within(
+        Duration::from_secs(30),
+        |s: &Value| s["provider"] == "herdr-app",
+        status,
+    );
     assert_eq!(s["provider"], "herdr-app", "{}", log());
 
     remote_expr(&sock, "execute('vsplit')").unwrap();
-    let s = until(|s: &Value| s["panes"] == 2, status);
+    let s = until_within(Duration::from_secs(30), |s: &Value| s["panes"] == 2, status);
     assert_eq!(s["panes"], 2, "its attach never came: {}", log());
     // swapped to the origin's left, maybe after the attach came
     let left = |t: &Vec<(String, Vec<String>)>| {
         t.len() == 1 && t.first().and_then(|(_, shown)| shown.get(1)) == Some(&origin)
     };
-    let tabs = until(left, || tabs_of(&core.doc().0));
+    let tabs = until_within(Duration::from_secs(30), left, || tabs_of(&core.doc().0));
     let [(_, shown)] = tabs.as_slice() else {
         panic!("{tabs:?}");
     };
@@ -729,8 +721,12 @@ fn in_a_pane_a_split_opens_a_pane_running_the_attach_and_close_kills_it() {
     assert_eq!(record["keep"], false, "{record}");
 
     remote_expr(&sock, "execute('close')").unwrap();
-    let s = until(|s: &Value| s["panes"] == 1, status);
+    let s = until_within(Duration::from_secs(30), |s: &Value| s["panes"] == 1, status);
     assert_eq!(s["panes"], 1, "{}", log());
-    let record = until(|r: &Value| r["state"] == "finished", || core.terminal(&new));
+    let record = until_within(
+        Duration::from_secs(30),
+        |r: &Value| r["state"] == "finished",
+        || core.terminal(&new),
+    );
     assert_eq!(record["state"], "finished", "{record}");
 }

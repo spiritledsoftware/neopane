@@ -29,13 +29,6 @@ impl Lone {
         Some(Lone { d, live, reader })
     }
 
-    /// Types `bytes` into the pane's terminal.
-    fn keys(&self, bytes: &[u8]) {
-        // SAFETY: `bytes` is valid for its length.
-        let n = unsafe { libc::write(self.live.pty.master, bytes.as_ptr().cast(), bytes.len()) };
-        assert_eq!(bytes.len() as isize, n);
-    }
-
     /// The one pane.
     fn pane(&self) -> &Pane {
         assert_eq!(1, self.d.panes.list.len());
@@ -54,13 +47,13 @@ impl Lone {
     /// window and tab page.
     fn two_tab_pages(&mut self) -> TwoTabPages {
         let right = self.d.nvim.current_win;
-        self.keys(b":vsplit\r");
+        self.live.keys(b":vsplit\r");
         self.until(|d, p| p.shown_windows().len() == 2 && d.nvim.current_win != right);
         let left = self.d.nvim.current_win;
         let layout = self.pane().layout.clone().unwrap();
         assert_eq!(vec![left, right], layout.windows());
 
-        self.keys(b":tabnew\r");
+        self.live.keys(b":tabnew\r");
         self.until(|d, p| p.shown_tab != 0 && p.neovim_window_handle == Some(d.nvim.current_win));
         let p = self.pane();
         TwoTabPages {
@@ -107,7 +100,7 @@ fn tabnew_then_gt_and_capital_gt_swap_a_lone_pane_between_two_tab_pages_layouts(
     assert!(p.layout.is_none());
     assert_held(p, 0, two.left, Some(&two.layout));
 
-    t.keys(b"gt");
+    t.live.keys(b"gt");
     t.until(|d, p| p.shown_tab == 0 && d.nvim.current_win == two.left);
     let p = t.pane();
     assert_eq!(Some(&two.layout), p.layout.as_ref());
@@ -117,7 +110,7 @@ fn tabnew_then_gt_and_capital_gt_swap_a_lone_pane_between_two_tab_pages_layouts(
     shown.sort_unstable();
     assert_eq!(shown, t.d.nvim.shown);
 
-    t.keys(b"gT");
+    t.live.keys(b"gT");
     t.until(|d, p| p.shown_tab == two.tab && d.nvim.current_win == two.new);
     let p = t.pane();
     assert_eq!(vec![two.new], p.shown_windows());

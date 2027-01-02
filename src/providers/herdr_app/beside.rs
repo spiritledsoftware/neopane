@@ -34,39 +34,23 @@ use serde_json::json;
 use super::core::Core;
 use super::doc::pane_of;
 use super::{
-    BLOCK_TIME, CLEANUP_TIME, Failure, Opened, block_of, cleanup_kill, methods, needs, noted,
-    refused, sizes, window_of,
+    BLOCK_TIME, CLEANUP_TIME, Failure, block_of, cleanup_kill, methods, needs, noted, refused,
+    sizes, window_of,
 };
 use crate::config::Capability;
-use crate::providers::builtin::Given;
+use crate::providers::builtin::{Direction, Given};
 
 /// What `open_beside` has, of its 5 s, for opening.
 const OPEN_TIME: Duration = Duration::from_millis(4000);
 /// `open_beside`: the new terminal's address, or why there's none.
 pub(super) fn open_beside(given: &Given) -> Result<String, Failure> {
-    let opened = open_beside_within(given, OPEN_TIME, CLEANUP_TIME, BLOCK_TIME)?;
-    for why in &opened.warnings {
-        eprintln!("herdr-app open_beside: {why}");
-    }
-    Ok(opened.terminal)
-}
-
-/// `open_beside`, its requests having `time`, waiting at most `block` of
-/// it for the new terminal's block, and a cleanup after a failure
-/// `cleanup` more.
-fn open_beside_within(
-    given: &Given,
-    time: Duration,
-    cleanup: Duration,
-    block: Duration,
-) -> Result<Opened, Failure> {
     let origin = given.text("origin")?;
     let side = Side::of(given)?;
     let argv = given.attach_strings("herdr-app")?;
     let ratio = given.ratio()?;
     // found first: no herdr-app costs no request of the core
     let window = window_of(given)?;
-    let mut core = Core::of(given, time)?;
+    let mut core = Core::of(given, OPEN_TIME)?;
     needs(
         &core,
         methods(Capability::OpenBeside),
@@ -85,10 +69,10 @@ fn open_beside_within(
             e.why
         ));
     }
-    let (pane, doc) = match block_of(&mut core, &terminal, block) {
+    let (pane, doc) = match block_of(&mut core, &terminal, BLOCK_TIME) {
         Ok(found) => found,
         Err(unshown) => {
-            if let Err(why) = cleanup_kill(&core, &terminal, cleanup) {
+            if let Err(why) = cleanup_kill(&core, &terminal, CLEANUP_TIME) {
                 warnings.insert(0, format!("{terminal} is left: {why}"));
             }
             return Err(noted(unshown.into(), &warnings));
@@ -113,7 +97,10 @@ fn open_beside_within(
             warnings.push(format!("can't size {terminal}'s pane: {why}"));
         }
     }
-    Ok(Opened { terminal, warnings })
+    for why in &warnings {
+        eprintln!("herdr-app open_beside: {why}");
+    }
+    Ok(terminal)
 }
 
 /// Where a new pane goes, from `DIRECTION`: the app splits only right or
@@ -128,18 +115,11 @@ struct Side {
 
 impl Side {
     fn of(given: &Given) -> Result<Side, String> {
-        let direction = given.var("direction").unwrap_or_default();
-        let (split, swap) = match direction.as_slice() {
-            b"left" => ("right", Some("left")),
-            b"right" => ("right", None),
-            b"up" => ("down", Some("up")),
-            b"down" => ("down", None),
-            other => {
-                return Err(format!(
-                    "DIRECTION {:?} isn't left, right, up or down",
-                    String::from_utf8_lossy(other)
-                ));
-            }
+        let (split, swap) = match given.direction()? {
+            Direction::Left => ("right", Some("left")),
+            Direction::Right => ("right", None),
+            Direction::Up => ("down", Some("up")),
+            Direction::Down => ("down", None),
         };
         Ok(Side { split, swap })
     }

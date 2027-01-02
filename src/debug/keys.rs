@@ -3,7 +3,7 @@
 
 use std::io::{self, Write};
 
-use super::Result;
+use super::{Input, Result, read_input};
 use crate::term::input::{self, Event, Key};
 use crate::term::raw::Saved;
 use crate::term::signals::Signals;
@@ -111,18 +111,12 @@ fn show_keys(term: &mut Terminal, signals: &mut Signals) -> Result<()> {
             continue;
         }
 
-        // SAFETY: `buf` is valid for `buf.len()` bytes.
-        let n = unsafe { libc::read(term.fd, buf.as_mut_ptr().cast(), buf.len()) };
-        if n < 0 {
-            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            return Err(io::Error::other("ReadFailed").into());
-        }
-        if n == 0 {
-            return Ok(()); // the terminal went away
-        }
-        let bytes = &buf[..n as usize];
+        let n = match read_input(term.fd, &mut buf)? {
+            Input::Interrupted => continue,
+            Input::Read(0) => return Ok(()), // the terminal went away
+            Input::Read(n) => n,
+        };
+        let bytes = &buf[..n];
 
         // One line per read: the raw bytes, then the events they made.
         term.writer.extend_from_slice(b"read ");

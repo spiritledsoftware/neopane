@@ -128,20 +128,6 @@ const FIND_TIME: Duration = Duration::from_millis(2500);
 
 /// `find`: the attaching terminal's hc terminal, or why it isn't one.
 pub(super) fn find(given: &Given) -> Result<String, String> {
-    let found = find_by(given, FIND_TIME, tty::of_pid)?;
-    if let Some(why) = &found.unproven {
-        eprintln!("herdr-app find: {why}: trusting HC_TERMINAL_ID, as its pane is there");
-    }
-    Ok(found.terminal)
-}
-
-/// `find`'s proof within `time`, reading a process's terminal through
-/// `device_of`: what it found, unproven or not.
-fn find_by(
-    given: &Given,
-    time: Duration,
-    device_of: impl Fn(u32) -> Option<u64>,
-) -> Result<Found, String> {
     let (terminal, socket) = (
         given.var("env_hc_terminal_id"),
         given.env("HC_TERMINAL_SOCKET"),
@@ -152,32 +138,26 @@ fn find_by(
         socket: socket.as_deref(),
         tty: &tty,
     };
-    prove(&claim, time, device_of, || Window::of(given))
+    let found = prove(&claim, FIND_TIME, tty::of_pid, || Window::of(given))?;
+    if let Some(why) = &found.unproven {
+        eprintln!("herdr-app find: {why}: trusting HC_TERMINAL_ID, as its pane is there");
+    }
+    Ok(found.terminal)
 }
 
 /// `inside.herdr_app`: whether `attach`'s terminal is directly the hc
 /// terminal its `HC_TERMINAL_ID` names, in a Herdr app pane, and why.
 /// Unprovable is no.
 pub(crate) fn inside(attach: &Attach) -> Proof {
-    inside_by(attach, INSIDE_TIME, tty::of_pid, || {
-        Window::within(commands_env(&attach.env))
-    })
-}
-
-/// `inside.herdr_app` within `time`.
-fn inside_by(
-    attach: &Attach,
-    time: Duration,
-    device_of: impl Fn(u32) -> Option<u64>,
-    window: impl Fn() -> Result<Window, String>,
-) -> Proof {
     let env = |name| env_value(&attach.env, name);
     let claim = Claim {
         terminal: env("HC_TERMINAL_ID"),
         socket: env("HC_TERMINAL_SOCKET"),
         tty: &attach.tty,
     };
-    match prove(&claim, time, device_of, window) {
+    match prove(&claim, INSIDE_TIME, tty::of_pid, || {
+        Window::within(commands_env(&attach.env))
+    }) {
         Ok(Found {
             terminal,
             pane,

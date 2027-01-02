@@ -4,7 +4,6 @@
 //! the relay test tool.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use neopane::name::NAME;
 
@@ -78,14 +77,7 @@ impl Work {
     /// Waits up to 20 s for `status` to make `want` true, and returns what it
     /// last said.
     fn until_status(&self, want: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
-        let due = Instant::now() + Duration::from_secs(20);
-        loop {
-            let s = self.status();
-            if want(&s) || Instant::now() > due {
-                return s;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        until(want, || self.status())
     }
 
     /// The daemon's log, for a failure to show.
@@ -109,14 +101,7 @@ fn lines_of(file: &Path) -> Vec<String> {
 
 /// Waits up to 20 s for `file` to have `n` lines.
 fn until_lines(file: &Path, n: usize) -> Vec<String> {
-    let due = Instant::now() + Duration::from_secs(20);
-    loop {
-        let lines = lines_of(file);
-        if lines.len() >= n || Instant::now() > due {
-            return lines;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    until(|lines: &Vec<String>| lines.len() >= n, || lines_of(file))
 }
 
 /// A fake pane provider's `open`: attaches the terminal with the relay test

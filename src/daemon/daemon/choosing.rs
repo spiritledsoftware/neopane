@@ -22,6 +22,7 @@
 //! matches the pane title, unlike Rex's, has the daemon write it into the
 //! terminal, and a new `u` tells the helper how to put the old one back.
 
+use std::os::fd::RawFd;
 use std::path::Path;
 
 use super::control::NoProvider;
@@ -30,6 +31,17 @@ use crate::attach::{PaneId, env_value};
 use crate::daemon::pane::{AttachHello, Reach};
 use crate::daemon::provider::Ask;
 use crate::providers::choose::{self, ByDefault, ChooseBy, Chosen, ConfigRun, DefaultRun, Env};
+
+/// Takes a completed choice run from `slot`, whose outcome `outcome` gives,
+/// if it's in: the pane id, the run, and its outcome.
+fn take_run<T, O>(
+    slot: &mut Option<(u32, T)>,
+    outcome: impl FnOnce(&T) -> Option<O>,
+) -> Option<(u32, T, O)> {
+    let outcome = outcome(&slot.as_ref()?.1)?;
+    let (id, run) = slot.take()?;
+    Some((id, run, outcome))
+}
 
 /// The choice running: the choosing attach's pane, the pane id its `find`
 /// carries, when the choice runs out of time, and the time it had.
@@ -156,21 +168,27 @@ impl Daemon {
     /// its answer is watched for on the loop.
     pub(super) fn wait_for_config(&mut self, id: u32, run: ConfigRun) -> Result<()> {
         log_info!("{NAME} daemon: pane {id} runs {}", run.file.display());
-        self.event_loop.add_read(run.fd(), Token::Config as usize)?;
+        self.watch_choice(id, run.fd(), Token::Config)?;
+        self.config_run = Some((id, run));
+        Ok(())
+    }
+
+    /// Watches `fd` under `token` while pane `id` chooses: its reach is
+    /// finding out until the choice answers.
+    fn watch_choice(&mut self, id: u32, fd: RawFd, token: Token) -> Result<()> {
+        self.event_loop.add_read(fd, token as usize)?;
         if let Some(p) = self.panes.by_id_mut(id) {
             p.reach = Reach::Finding;
         }
-        self.config_run = Some((id, run));
         Ok(())
     }
 
     /// The config's run for a choice is done: what it chose is taken, as
     /// the in-process default's is.
     pub(super) fn on_config(&mut self) -> Result<()> {
-        let Some(outcome) = self.config_run.as_ref().and_then(|(_, run)| run.outcome()) else {
+        let Some((id, run, outcome)) = take_run(&mut self.config_run, |run| run.outcome()) else {
             return Ok(());
         };
-        let (id, run) = self.config_run.take().unwrap();
         let _ = self.event_loop.remove(run.fd());
         let Some(hello) = self.panes.by_id(id).and_then(|p| p.hello.as_deref()) else {
             log_info!("{NAME} daemon: pane {id} went before its config answered");
@@ -186,14 +204,7 @@ impl Daemon {
         if let Some(warning) = warning {
             self.warn_when_ready(warning);
         }
-        // a pane provider's `find` decides, else this does
-        let decided = !matches!(chosen, Chosen::Provider { .. });
-        self.take_choice(id, chosen)?;
-        if decided {
-            self.reach_decided()?;
-        }
-        self.nvim.client.flush()?;
-        Ok(())
+        self.finish_chosen(id, chosen, false)
     }
 
     /// Self-attached pane `id` chooses with the built-in default, whose
@@ -201,21 +212,16 @@ impl Daemon {
     /// for them, as for a config.
     pub(super) fn wait_for_default(&mut self, id: u32, run: DefaultRun) -> Result<()> {
         log_info!("{NAME} daemon: pane {id} proves which multiplexer it is in");
-        self.event_loop
-            .add_read(run.fd(), Token::Default as usize)?;
-        if let Some(p) = self.panes.by_id_mut(id) {
-            p.reach = Reach::Finding;
-        }
+        self.watch_choice(id, run.fd(), Token::Default)?;
         self.default_run = Some((id, run));
         Ok(())
     }
 
     /// The default's proofs for a choice are done: what it chose is taken.
     pub(super) fn on_default(&mut self) -> Result<()> {
-        let Some(outcome) = self.default_run.as_ref().and_then(|(_, run)| run.outcome()) else {
+        let Some((id, run, outcome)) = take_run(&mut self.default_run, |run| run.outcome()) else {
             return Ok(());
         };
-        let (id, run) = self.default_run.take().unwrap();
         let _ = self.event_loop.remove(run.fd());
         let Some(hello) = self.panes.by_id(id).and_then(|p| p.hello.as_deref()) else {
             log_info!("{NAME} daemon: pane {id} went before the default's proofs were done");
@@ -228,8 +234,14 @@ impl Daemon {
             &self.exe,
             &mut choose::connect(),
         );
+        self.finish_chosen(id, chosen, true)
+    }
+
+    /// Takes `chosen` for pane `id`: a pane provider's `find` decides,
+    /// else this does, and Neovim is flushed. `quiet` only logs a failure.
+    fn finish_chosen(&mut self, id: u32, chosen: Chosen, quiet: bool) -> Result<()> {
         let decided = !matches!(chosen, Chosen::Provider { .. });
-        self.take_default(id, chosen)?;
+        self.take_chosen(id, chosen, quiet)?;
         if decided {
             self.reach_decided()?;
         }
@@ -258,10 +270,7 @@ impl Daemon {
             Chosen::ConfigError => {
                 self.no_provider = NoProvider::ConfigError;
                 log_info!("{NAME} daemon: no pane provider for pane {id}: the config failed");
-                if let Some(p) = self.panes.by_id_mut(id) {
-                    p.reach = Reach::Out;
-                }
-                return Ok(());
+                return self.mark_out(id);
             }
             Chosen::None { why } => {
                 let hint = self
@@ -274,18 +283,12 @@ impl Daemon {
                     _ => NoProvider::None,
                 };
                 log_info!("{NAME} daemon: no pane provider for pane {id}: {why}");
-                if let Some(p) = self.panes.by_id_mut(id) {
-                    p.reach = Reach::Out;
-                }
-                return Ok(());
+                return self.mark_out(id);
             }
             Chosen::CantStart { why } => {
                 self.no_provider = NoProvider::CantStart;
                 self.tell_no_provider(&format!("{why}; no pane provider"), quiet);
-                if let Some(p) = self.panes.by_id_mut(id) {
-                    p.reach = Reach::Out;
-                }
-                return Ok(());
+                return self.mark_out(id);
             }
         };
         let Some(p) = self.panes.by_id(id) else {
@@ -320,6 +323,14 @@ impl Daemon {
         });
         self.arm_choice_timer(due)?;
         self.find(id)
+    }
+
+    /// Marks pane `id` out of any pane provider's reach.
+    fn mark_out(&mut self, id: u32) -> Result<()> {
+        if let Some(p) = self.panes.by_id_mut(id) {
+            p.reach = Reach::Out;
+        }
+        Ok(())
     }
 
     /// Whether a pane but `but`, not closing, may be in the pane provider's

@@ -100,18 +100,91 @@ pub fn scratch(test: &str) -> PathBuf {
     dir
 }
 
-/// Whether `nvim` runs; with `CI` set, it must.
-pub fn have_nvim() -> bool {
-    let ran = Command::new("nvim")
-        .arg("--version")
+/// Whether `tool`, run with `arg`, runs and exits 0; with `CI` set, it
+/// must.
+pub fn have_tool(tool: &str, arg: &str) -> bool {
+    let ran = Command::new(tool)
+        .arg(arg)
         .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .status()
-        .is_ok();
+        .is_ok_and(|s| s.success());
     assert!(
         ran || std::env::var_os("CI").is_none(),
-        "nvim isn't installed"
+        "{tool} isn't installed"
     );
     ran
+}
+
+/// Whether `nvim` runs; with `CI` set, it must.
+pub fn have_nvim() -> bool {
+    have_tool("nvim", "--version")
+}
+
+/// Waits up to `timeout` for `f` to make `want` true; what it last made.
+pub fn until_within<T>(
+    timeout: std::time::Duration,
+    want: impl Fn(&T) -> bool,
+    mut f: impl FnMut() -> T,
+) -> T {
+    let due = std::time::Instant::now() + timeout;
+    loop {
+        let got = f();
+        if want(&got) || std::time::Instant::now() > due {
+            return got;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// Waits up to 20 s for `f` to make `want` true; what it last made.
+pub fn until<T>(want: impl Fn(&T) -> bool, f: impl FnMut() -> T) -> T {
+    until_within(std::time::Duration::from_secs(20), want, f)
+}
+
+/// A pseudo-terminal of `size` cells, cols and rows, or no size if `None`:
+/// its master and slave.
+pub fn open_pty(size: Option<(u16, u16)>) -> (OwnedFd, OwnedFd) {
+    let (mut master, mut slave) = (-1, -1);
+    let mut winsize = size.map(|(cols, rows)| libc::winsize {
+        ws_row: rows,
+        ws_col: cols,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    });
+    let winp = winsize
+        .as_mut()
+        .map_or(std::ptr::null_mut(), |size| size as *mut libc::winsize);
+    // SAFETY: valid out-pointers; no name or termios.
+    let rc = unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            winp,
+        )
+    };
+    assert_eq!(0, rc);
+    // SAFETY: openpty made both, and they are ours alone.
+    unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) }
+}
+
+/// Reads pty `master` in a thread until it closes, adding what it reads to
+/// `drawn`, if given; the pty's master, for what's written to it.
+pub fn pty_reader(master: OwnedFd, drawn: Option<Drawn>) -> File {
+    let keys = File::from(master.try_clone().unwrap());
+    std::thread::spawn(move || {
+        use std::io::Read;
+        let mut master = File::from(master);
+        let mut buf = [0u8; 4096];
+        while let Ok(n @ 1..) = master.read(&mut buf) {
+            if let Some(kept) = &drawn {
+                kept.lock().unwrap().extend_from_slice(&buf[..n]);
+            }
+        }
+    });
+    keys
 }
 
 /// `neopane` with `args` in a pseudo-terminal of its own, in `cwd`, its
@@ -156,26 +229,7 @@ pub fn in_pty_typed(
     env: &[(&str, &std::ffi::OsStr)],
     cols: u16,
 ) -> (std::process::Child, Drawn, File) {
-    let (mut master, mut slave) = (-1, -1);
-    let mut size = libc::winsize {
-        ws_row: 24,
-        ws_col: cols,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
-    };
-    // SAFETY: valid out-pointers; no name or termios.
-    let rc = unsafe {
-        libc::openpty(
-            &mut master,
-            &mut slave,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &raw mut size,
-        )
-    };
-    assert_eq!(0, rc);
-    // SAFETY: openpty made both, and they are ours alone.
-    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+    let (master, slave) = open_pty(Some((cols, 24)));
     let upper = NAME.to_ascii_uppercase();
     let mut cmd = Command::new(exe());
     let child = without_provider_vars(&mut cmd)
@@ -193,17 +247,8 @@ pub fn in_pty_typed(
         .stderr(slave)
         .spawn()
         .unwrap();
-    let keys = File::from(master.try_clone().unwrap());
     let drawn = Drawn::default();
-    let kept = drawn.clone();
-    std::thread::spawn(move || {
-        use std::io::Read;
-        let mut master = File::from(master);
-        let mut buf = [0u8; 4096];
-        while let Ok(n @ 1..) = master.read(&mut buf) {
-            kept.lock().unwrap().extend_from_slice(&buf[..n]);
-        }
-    });
+    let keys = pty_reader(master, Some(drawn.clone()));
     (child, drawn, keys)
 }
 
@@ -276,6 +321,66 @@ impl Drop for Ending {
     }
 }
 
+/// A daemon started with `--name work` in a pane of a private provider, its
+/// files under `tmp`, with no config: what its tests ask of it.
+pub struct LiveBase {
+    pub ending: Ending,
+    pub tmp: PathBuf,
+}
+
+impl LiveBase {
+    /// The base for a daemon whose Neovim is at `sock`, its files under
+    /// `tmp`.
+    pub fn new(sock: PathBuf, tmp: PathBuf) -> LiveBase {
+        LiveBase {
+            ending: Ending {
+                sock,
+                helpers: Vec::new(),
+                tmp: tmp.clone(),
+            },
+            tmp,
+        }
+    }
+
+    pub fn log(&self) -> String {
+        std::fs::read_to_string(base_of(&self.tmp).join("work/log")).unwrap_or_default()
+    }
+
+    pub fn status(&self) -> serde_json::Value {
+        json(&under(&self.tmp, &["status", "--json", "--name", "work"]))
+    }
+
+    /// Runs `cmd` in Neovim, as `:execute` does.
+    pub fn ex(&self, cmd: &str) {
+        remote_expr(&self.ending.sock, &format!("execute('{cmd}')")).unwrap();
+    }
+
+    /// Types `keys` in Neovim's Normal mode, mappings and all, `\<C-w>`
+    /// as Vim's double-quoted strings read it.
+    pub fn normal(&self, keys: &str) {
+        remote_expr(&self.ending.sock, &format!("execute(\"normal {keys}\")")).unwrap();
+    }
+
+    /// Neovim's current tab page, as `tabpagenr()` gives it.
+    pub fn tab(&self) -> String {
+        remote_expr(&self.ending.sock, "tabpagenr()").unwrap_or_default()
+    }
+
+    /// Waits for `now` to give `want`, runs `settle`, then checks `now`
+    /// still gives `want`; panics with the log if not. A focus act's
+    /// reports that come late mustn't send either back.
+    pub fn stays_on<T: PartialEq + std::fmt::Debug>(
+        &self,
+        want: T,
+        now: impl Fn() -> T,
+        settle: impl FnOnce(),
+    ) {
+        assert_eq!(until(|got| *got == want, &now), want, "{}", self.log());
+        settle();
+        assert_eq!(now(), want, "it went back: {}", self.log());
+    }
+}
+
 /// `neopane` with `args`, its daemons under `tmpdir`, from no daemon's
 /// Neovim.
 pub fn under(tmpdir: &Path, args: &[&str]) -> Output {
@@ -300,16 +405,7 @@ pub fn json(out: &Output) -> serde_json::Value {
 
 /// Whether `tmux` runs; with `CI` set, it must.
 pub fn have_tmux() -> bool {
-    let ran = Command::new("tmux")
-        .arg("-V")
-        .stdout(Stdio::null())
-        .status()
-        .is_ok();
-    assert!(
-        ran || std::env::var_os("CI").is_none(),
-        "tmux isn't installed"
-    );
-    ran
+    have_tool("tmux", "-V")
 }
 
 /// The installed tmux's major and minor version, from `tmux -V`, such as
@@ -393,16 +489,16 @@ impl TmuxServer {
 
     /// A user's client, `tmux attach`, in a pty of its own, 80x24: what it
     /// draws is read and dropped. Detached as it drops.
-    pub fn attach(&self) -> TmuxClient {
+    pub fn attach(&self) -> PtyClient {
         let mut cmd = self.command();
         cmd.args(["attach", "-t", "%0"])
             .env("TERM", "xterm-256color");
         let (child, keys) = client_in_pty(cmd, [80, 24]);
-        TmuxClient { child, keys }
+        PtyClient { child, keys }
     }
 
     /// [`attach`](Self::attach), once tmux lists the client.
-    pub fn attached(&self) -> TmuxClient {
+    pub fn attached(&self) -> PtyClient {
         let client = self.attach();
         let due = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while self.run(&["list-clients"]).is_empty() {
@@ -416,14 +512,29 @@ impl TmuxServer {
     }
 }
 
-/// A user's `tmux attach` in a pty, from [`TmuxServer::attach`].
-pub struct TmuxClient {
+/// A user's client in a pty, from a provider's `attach` or `attached`:
+/// killed and waited for as it drops.
+pub struct PtyClient {
     child: std::process::Child,
     /// The pty's master: what's written is what the user's terminal sends.
     pub keys: File,
 }
 
-impl Drop for TmuxClient {
+impl PtyClient {
+    /// Types `keys`, then lets the client read them.
+    pub fn typed(&mut self, keys: &[u8]) {
+        use std::io::Write;
+        self.keys.write_all(keys).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+
+    /// Whether it still runs.
+    pub fn alive(&mut self) -> bool {
+        self.child.try_wait().ok().flatten().is_none()
+    }
+}
+
+impl Drop for PtyClient {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
@@ -450,26 +561,7 @@ impl Drop for TmuxServer {
 /// dropped. The client, and the pty's master: what's written to it is what
 /// the user's terminal sends.
 fn client_in_pty(mut cmd: Command, size: [u16; 2]) -> (std::process::Child, File) {
-    let (mut master, mut slave) = (-1, -1);
-    let mut size = libc::winsize {
-        ws_row: size[1],
-        ws_col: size[0],
-        ws_xpixel: 0,
-        ws_ypixel: 0,
-    };
-    // SAFETY: valid out-pointers; no name or termios.
-    let rc = unsafe {
-        libc::openpty(
-            &mut master,
-            &mut slave,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &raw mut size,
-        )
-    };
-    assert_eq!(0, rc);
-    // SAFETY: openpty made both, and they are ours alone.
-    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+    let (master, slave) = open_pty(Some((size[0], size[1])));
     cmd.stdin(slave.try_clone().unwrap())
         .stdout(slave.try_clone().unwrap())
         .stderr(slave);
@@ -483,13 +575,7 @@ fn client_in_pty(mut cmd: Command, size: [u16; 2]) -> (std::process::Child, File
         });
     }
     let child = cmd.spawn().unwrap();
-    let keys = File::from(master.try_clone().unwrap());
-    std::thread::spawn(move || {
-        use std::io::Read;
-        let mut master = File::from(master);
-        let mut buf = [0u8; 4096];
-        while let Ok(1..) = master.read(&mut buf) {}
-    });
+    let keys = pty_reader(master, None);
     (child, keys)
 }
 
@@ -678,11 +764,11 @@ impl ZellijSession {
     /// types `Ctrl-U`, which no zellij mode binds, until `focus-pane-id`
     /// moves it to a pane opened for that, then closed: a key typed while
     /// the client starts may be lost. Detached as it drops.
-    pub fn attached(&self) -> ZellijClient {
+    pub fn attached(&self) -> PtyClient {
         let mut cmd = self.command();
         cmd.args(["attach", &self.name]);
         let (child, keys) = client_in_pty(cmd, [120, 40]);
-        let mut client = ZellijClient { child, keys };
+        let mut client = PtyClient { child, keys };
         let due = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while self.clients().is_empty() {
             assert!(
@@ -729,29 +815,6 @@ impl ZellijSession {
     }
 }
 
-/// A user's `zellij attach` in a pty, from [`ZellijSession::attached`].
-pub struct ZellijClient {
-    child: std::process::Child,
-    /// The pty's master: what's written is what the user's terminal sends.
-    keys: File,
-}
-
-impl ZellijClient {
-    /// Types `keys`, then lets zellij read them.
-    pub fn typed(&mut self, keys: &[u8]) {
-        use std::io::Write;
-        self.keys.write_all(keys).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    }
-}
-
-impl Drop for ZellijClient {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 impl Drop for ZellijSession {
     fn drop(&mut self) {
         let _ = self
@@ -780,17 +843,7 @@ impl Drop for ZellijSession {
 
 /// Whether `herdr` runs; with `CI` set, it must.
 pub fn have_herdr() -> bool {
-    let ran = Command::new("herdr")
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    assert!(
-        ran || std::env::var_os("CI").is_none(),
-        "herdr isn't installed"
-    );
-    ran
+    have_tool("herdr", "--version")
 }
 
 /// A private `herdr server`, its home, config and state under `dir` and
@@ -882,12 +935,12 @@ impl HerdrServer {
 
     /// A user's client, `herdr`, in a pty of its own, `cols` x `rows`:
     /// what it draws is read and dropped. Killed as it drops.
-    pub fn attach(&self, cols: u16, rows: u16) -> HerdrClient {
+    pub fn attach(&self, cols: u16, rows: u16) -> PtyClient {
         let mut cmd = Command::new("herdr");
         HerdrServer::isolate(&mut cmd, &self.dir);
         cmd.env("TERM", "xterm-256color");
         let (child, keys) = client_in_pty(cmd, [cols, rows]);
-        HerdrClient { child, keys }
+        PtyClient { child, keys }
     }
 
     /// The rows and columns of pane `pane`'s pty, as its process's
@@ -923,27 +976,6 @@ impl HerdrServer {
     }
 }
 
-/// A user's `herdr` client in a pty, from [`HerdrServer::attach`].
-pub struct HerdrClient {
-    child: std::process::Child,
-    /// The pty's master: what's written is what the user's terminal sends.
-    pub keys: File,
-}
-
-impl HerdrClient {
-    /// Whether it still runs.
-    pub fn alive(&mut self) -> bool {
-        self.child.try_wait().ok().flatten().is_none()
-    }
-}
-
-impl Drop for HerdrClient {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 impl Drop for HerdrServer {
     fn drop(&mut self) {
         let _ = self.try_call("server.stop", serde_json::json!({}));
@@ -958,17 +990,7 @@ impl Drop for HerdrServer {
 
 /// Whether `hc`, the hc core's command, runs; with `CI` set, it must.
 pub fn have_hc() -> bool {
-    let ran = Command::new("hc")
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    assert!(
-        ran || std::env::var_os("CI").is_none(),
-        "hc isn't installed"
-    );
-    ran
+    have_tool("hc", "--version")
 }
 
 /// A private hc core, the Herdr app's: its own `HC_SESSION`, and its state,

@@ -14,7 +14,7 @@
 use super::is_window_id;
 use super::panes::pane_id;
 use super::server::Server;
-use crate::providers::builtin::Given;
+use crate::providers::builtin::{Direction, Given};
 
 /// Focuses the terminal, or says why not.
 pub(super) fn focus(given: &Given) -> Result<(), String> {
@@ -35,38 +35,26 @@ pub(super) fn focus(given: &Given) -> Result<(), String> {
 /// Moves focus `COUNT` panes `DIRECTION`, or says why not.
 pub(super) fn focus_direction(given: &Given) -> Result<(), String> {
     let server = Server::of(given)?;
-    let direction = given.var("direction").unwrap_or_default();
-    let count = given.var("count").unwrap_or_default();
-    let count = std::str::from_utf8(&count)
-        .ok()
-        .and_then(|c| c.parse::<u32>().ok())
-        .filter(|c| (1..=20).contains(c))
-        .ok_or_else(|| format!("COUNT {:?} isn't 1 to 20", String::from_utf8_lossy(&count)))?;
+    let count = given.count()?;
     let clients = server.run(&["list-clients", "-F", "#{client_activity} #{window_id}"])?;
     let window = match latest_window(&clients) {
         Some(window) => window,
         None => server.window_of(None)?,
     };
-    let args = steps(&direction, count, &window).ok_or_else(|| {
-        format!(
-            "DIRECTION {:?} isn't left, right, up or down",
-            String::from_utf8_lossy(&direction)
-        )
-    })?;
+    let direction = Direction::parse(&given.var("direction").unwrap_or_default())?;
+    let args = steps(direction, count, &window);
     server.run(&args)?;
     Ok(())
 }
 
 /// The tmux command of `count` steps `direction` in window `window`, each
-/// only if the active pane isn't at that edge; None for a direction it
-/// doesn't know.
-fn steps(direction: &[u8], count: u32, window: &str) -> Option<Vec<String>> {
+/// only if the active pane isn't at that edge.
+fn steps(direction: Direction, count: u32, window: &str) -> Vec<String> {
     let (edge, flag) = match direction {
-        b"left" => ("left", "-L"),
-        b"right" => ("right", "-R"),
-        b"up" => ("top", "-U"),
-        b"down" => ("bottom", "-D"),
-        _ => return None,
+        Direction::Left => ("left", "-L"),
+        Direction::Right => ("right", "-R"),
+        Direction::Up => ("top", "-U"),
+        Direction::Down => ("bottom", "-D"),
     };
     let mut args = Vec::new();
     for i in 0..count {
@@ -83,24 +71,31 @@ fn steps(direction: &[u8], count: u32, window: &str) -> Option<Vec<String>> {
             format!("select-pane -t {window} {flag}"),
         ]);
     }
-    Some(args)
+    args
 }
 
 /// The window the most recently active client shows, from `list-clients
 /// -F '#{client_activity} #{window_id}'`: the first of the latest.
 fn latest_window(clients: &[u8]) -> Option<String> {
+    latest_client_id(clients, is_window_id)
+}
+
+/// The id the most recently active client shows in `clients`, lines of
+/// `#{client_activity} <id>`, for the ids `is_id` accepts: the first of the
+/// latest.
+pub(super) fn latest_client_id(clients: &[u8], is_id: impl Fn(&[u8]) -> bool) -> Option<String> {
     let clients = std::str::from_utf8(clients).ok()?;
     let mut latest: Option<(u64, &str)> = None;
     for line in clients.lines() {
-        let Some((Ok(activity), window)) = line
+        let Some((Ok(activity), id)) = line
             .split_once(' ')
             .map(|(a, w)| (a.parse::<u64>(), w.trim()))
         else {
             continue;
         };
-        if is_window_id(window.as_bytes()) && latest.is_none_or(|(a, _)| activity > a) {
-            latest = Some((activity, window));
+        if is_id(id.as_bytes()) && latest.is_none_or(|(a, _)| activity > a) {
+            latest = Some((activity, id));
         }
     }
-    latest.map(|(_, window)| window.to_string())
+    latest.map(|(_, id)| id.to_string())
 }

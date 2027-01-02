@@ -84,8 +84,17 @@ struct Refresh {
     closed: Vec<u64>,
 }
 
-impl WindowState {
-    fn from_inspect(inspect: &Inspect) -> Result<Self, String> {
+/// What one `Inspect` says of the window: its parsed `structure`, the
+/// active focus, the panes in the structure and the live panes known.
+struct Snapshot {
+    structure: Value,
+    focus: Option<u64>,
+    structure_panes: HashSet<u64>,
+    known_panes: HashSet<u64>,
+}
+
+impl Snapshot {
+    fn of(inspect: &Inspect) -> Result<Snapshot, String> {
         let structure = parse_structure(inspect.layout.as_deref())?;
         let focus = active_focus(&structure);
         let mut structure_panes = HashSet::new();
@@ -96,11 +105,23 @@ impl WindowState {
                 known_panes.insert(p.pane);
             }
         }
-        Ok(Self {
-            revision: inspect.revision,
+        Ok(Snapshot {
+            structure,
             focus,
             structure_panes,
             known_panes,
+        })
+    }
+}
+
+impl WindowState {
+    fn from_inspect(inspect: &Inspect) -> Result<Self, String> {
+        let snapshot = Snapshot::of(inspect)?;
+        Ok(Self {
+            revision: inspect.revision,
+            focus: snapshot.focus,
+            structure_panes: snapshot.structure_panes,
+            known_panes: snapshot.known_panes,
             reported_closed: HashSet::new(),
         })
     }
@@ -109,24 +130,15 @@ impl WindowState {
     /// and any non-parked panes that vanished from `Structure` (not yet
     /// reported closed).
     fn refresh(&mut self, inspect: &Inspect) -> Result<Refresh, String> {
-        let structure = parse_structure(inspect.layout.as_deref())?;
-        let next_focus = active_focus(&structure);
-        let mut next_structure = HashSet::new();
-        collect_structure_panes(&structure, &mut next_structure);
-        let mut next_known = next_structure.clone();
-        for p in &inspect.panes {
-            if p.exited.is_none() {
-                next_known.insert(p.pane);
-            }
-        }
+        let next = Snapshot::of(inspect)?;
 
         let mut closed: Vec<u64> = self
             .structure_panes
             .iter()
             .copied()
             .filter(|&pane| {
-                !next_structure.contains(&pane)
-                    && !is_parked(&structure, pane)
+                !next.structure_panes.contains(&pane)
+                    && !is_parked(&next.structure, pane)
                     && !self.reported_closed.contains(&pane)
             })
             .collect();
@@ -137,14 +149,28 @@ impl WindowState {
 
         let prev_focus = self.focus;
         self.revision = inspect.revision;
-        self.focus = next_focus;
-        self.structure_panes = next_structure;
-        self.known_panes = next_known;
+        self.focus = next.focus;
+        self.structure_panes = next.structure_panes;
+        self.known_panes = next.known_panes;
         Ok(Refresh {
-            new_focus: next_focus.filter(|_| next_focus != prev_focus),
+            new_focus: next.focus.filter(|_| next.focus != prev_focus),
             closed,
         })
     }
+}
+
+/// Refreshes `state` from `inspect` and formats the lines the change makes:
+/// closed panes, or the new focus if any.
+fn refreshed(state: &mut WindowState, inspect: &Inspect) -> Result<Vec<String>, String> {
+    let refresh = state.refresh(inspect)?;
+    if !refresh.closed.is_empty() {
+        return Ok(format_closed_lines(&refresh.closed, refresh.new_focus));
+    }
+    let line = match refresh.new_focus {
+        Some(f) => json!({ "focus": f.to_string() }).to_string(),
+        None => String::new(),
+    };
+    Ok(vec![line])
 }
 
 /// Processes one incoming event, returning zero or more output lines.
@@ -171,15 +197,7 @@ fn handle_event(
             if inspect.revision == state.revision {
                 return Ok(Vec::new());
             }
-            let refresh = state.refresh(&inspect)?;
-            if !refresh.closed.is_empty() {
-                return Ok(format_closed_lines(&refresh.closed, refresh.new_focus));
-            }
-            let line = match refresh.new_focus {
-                Some(f) => json!({ "focus": f.to_string() }).to_string(),
-                None => String::new(),
-            };
-            Ok(vec![line])
+            refreshed(state, &inspect)
         }
         Event::PaneSpawned { pane } => {
             let inspect = daemon.inspect_by(Instant::now() + ASK_TIME)?;
@@ -187,15 +205,7 @@ fn handle_event(
             if !belongs && inspect.revision == state.revision {
                 return Ok(Vec::new());
             }
-            let refresh = state.refresh(&inspect)?;
-            if !refresh.closed.is_empty() {
-                return Ok(format_closed_lines(&refresh.closed, refresh.new_focus));
-            }
-            let line = match refresh.new_focus {
-                Some(f) => json!({ "focus": f.to_string() }).to_string(),
-                None => String::new(),
-            };
-            Ok(vec![line])
+            refreshed(state, &inspect)
         }
         Event::PaneResized { pane } => {
             if state.known_panes.contains(&pane) {

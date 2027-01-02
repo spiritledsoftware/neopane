@@ -20,7 +20,7 @@ use super::structure::{
     Dir, MAX_RATIO, MIN_RATIO, SplitInfo, SplitPlacement, lowest_split, move_beside,
     set_split_ratio,
 };
-use super::{Failure, parse_pane_id, swap_cas_with_panes};
+use super::{Failure, parse_pane_id, swap_cas};
 use crate::providers::builtin::Given;
 
 /// Budget for `place_beside` and `resize`, of their 2 s timeout.
@@ -55,7 +55,7 @@ pub(super) fn place_beside(given: &Given) -> Result<(), Failure> {
         dir,
         ratio,
     };
-    swap_cas_with_panes(&mut daemon, |structure, panes| {
+    swap_cas(&mut daemon, None, |structure, panes| {
         // Measure BEFORE move_beside mutates the split tree, so rects still
         // match the pre-move PaneInfo dimensions.
         let measure = measure_window(structure, panes);
@@ -73,7 +73,7 @@ pub(super) fn place_beside(given: &Given) -> Result<(), Failure> {
                 },
             )?;
         }
-        Ok(())
+        Ok(true)
     })?;
     Ok(())
 }
@@ -102,9 +102,10 @@ pub(super) fn resize(given: &Given) -> Result<(), Failure> {
         size,
         fallback_ratio,
     };
-    swap_cas_with_panes(&mut daemon, |structure, panes| {
+    swap_cas(&mut daemon, None, |structure, panes| {
         let measure = measure_window(structure, panes);
-        apply_resize(structure, measure, &req)
+        apply_resize(structure, measure, &req)?;
+        Ok(true)
     })?;
     Ok(())
 }

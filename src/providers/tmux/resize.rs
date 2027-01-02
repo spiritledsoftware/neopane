@@ -26,7 +26,7 @@
 use super::panes::pane_id;
 use super::server::Server;
 use super::window_layout::{Cell, Kind, Split, parse};
-use crate::providers::builtin::Given;
+use crate::providers::builtin::{Direction, Given};
 
 /// Sizes the terminal, or says why it can't.
 pub(super) fn resize(given: &Given) -> Result<(), String> {
@@ -67,18 +67,11 @@ impl Asked {
     fn of(given: &Given) -> Result<Asked, String> {
         let terminal = pane_id(given, "terminal")?;
         let origin = pane_id(given, "origin")?;
-        let direction = given.var("direction").unwrap_or_default();
-        let (split, before) = match direction.as_slice() {
-            b"left" => (Split::SideBySide, true),
-            b"right" => (Split::SideBySide, false),
-            b"up" => (Split::Stacked, true),
-            b"down" => (Split::Stacked, false),
-            other => {
-                return Err(format!(
-                    "DIRECTION {:?} isn't left, right, up or down",
-                    String::from_utf8_lossy(other)
-                ));
-            }
+        let (split, before) = match given.direction()? {
+            Direction::Left => (Split::SideBySide, true),
+            Direction::Right => (Split::SideBySide, false),
+            Direction::Up => (Split::Stacked, true),
+            Direction::Down => (Split::Stacked, false),
         };
         let size = given.cells("size")?;
         Ok(Asked {

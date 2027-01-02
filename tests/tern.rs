@@ -15,18 +15,15 @@ use serde_json::Value;
 mod support;
 use support::*;
 
-fn have_tern() -> bool {
-    let ran = Command::new("tern")
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    assert!(
-        ran || std::env::var_os("CI").is_none(),
-        "tern isn't installed"
-    );
-    ran
+/// A child killed and waited for as it drops, so a failed assertion doesn't
+/// leave it running.
+struct ChildGuard(Child);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 /// Private headless `tern daemon --socket ...` with isolated config/state
@@ -89,20 +86,7 @@ impl TernDaemon {
             .env("TERN_CONFIG_DIR", &self.config_dir)
             .output()
             .expect("run tern cli");
-        assert!(
-            out.status.success(),
-            "tern {} failed ({:?}): {}",
-            args.join(" "),
-            out.status,
-            String::from_utf8_lossy(&out.stderr)
-        );
-        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
-            panic!(
-                "tern {} invalid json ({e}): {}",
-                args.join(" "),
-                String::from_utf8_lossy(&out.stdout)
-            )
-        })
+        json_out(&out)
     }
 
     /// Runs `neopane provider builtin tern <cap>` against this daemon for
@@ -181,9 +165,22 @@ fn read_line_within(rx: &std::sync::mpsc::Receiver<String>, timeout: Duration) -
         .expect("timed out waiting for tern events line")
 }
 
+/// Reads up to five event lines, looking for one whose `field` is `want`.
+fn wait_event(rx: &std::sync::mpsc::Receiver<String>, field: &str, want: &str) -> bool {
+    for _ in 0..5 {
+        let line = read_line_within(rx, Duration::from_secs(5));
+        if let Ok(v) = serde_json::from_str::<Value>(&line)
+            && v[field] == want
+        {
+            return true;
+        }
+    }
+    false
+}
+
 #[test]
 fn headless_tern_daemon_exercises_all_capabilities_and_events() {
-    if !have_tern() {
+    if !have_tool("tern", "--version") {
         return;
     }
     let daemon = TernDaemon::start("caps");
@@ -386,8 +383,8 @@ fn headless_tern_daemon_exercises_all_capabilities_and_events() {
         .env(format!("{pfx}_CAPABILITY"), "events")
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut ev_child = ev_cmd.spawn().expect("spawn tern events");
-    let ev_stdout = ev_child.stdout.take().unwrap();
+    let mut ev_child = ChildGuard(ev_cmd.spawn().expect("spawn tern events"));
+    let ev_stdout = ev_child.0.stdout.take().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         for line in BufReader::new(ev_stdout).lines().map_while(Result::ok) {
@@ -408,17 +405,10 @@ fn headless_tern_daemon_exercises_all_capabilities_and_events() {
             .status
             .success()
     );
-    let mut saw_focus = false;
-    for _ in 0..5 {
-        let line = read_line_within(&rx, Duration::from_secs(5));
-        if let Ok(v) = serde_json::from_str::<Value>(&line)
-            && v["focus"] == left_pane
-        {
-            saw_focus = true;
-            break;
-        }
-    }
-    assert!(saw_focus, "events never reported focus move to {left_pane}");
+    assert!(
+        wait_event(&rx, "focus", &left_pane),
+        "events never reported focus move to {left_pane}"
+    );
 
     // 8. close on focused pane: events must emit `closed` on the SAME line
     //    as (or before) any fallback `focus`, never `focus` before `closed`.
@@ -428,17 +418,10 @@ fn headless_tern_daemon_exercises_all_capabilities_and_events() {
             .status
             .success()
     );
-    let mut saw_tab_focus = false;
-    for _ in 0..5 {
-        let line = read_line_within(&rx, Duration::from_secs(5));
-        if let Ok(v) = serde_json::from_str::<Value>(&line)
-            && v["focus"] == tab_pane
-        {
-            saw_tab_focus = true;
-            break;
-        }
-    }
-    assert!(saw_tab_focus, "events never reported focus on {tab_pane}");
+    assert!(
+        wait_event(&rx, "focus", &tab_pane),
+        "events never reported focus on {tab_pane}"
+    );
 
     let closed = daemon.builtin("close", "", &[("TERMINAL", &tab_pane)]);
     assert!(
@@ -465,14 +448,11 @@ fn headless_tern_daemon_exercises_all_capabilities_and_events() {
     // Repeat close on already-gone pane -> still exits 0.
     let closed_again = daemon.builtin("close", "", &[("TERMINAL", &tab_pane)]);
     assert!(closed_again.status.success());
-
-    let _ = ev_child.kill();
-    let _ = ev_child.wait();
 }
 
 #[test]
 fn provider_show_and_check_report_tern_and_default_chooses_it() {
-    if !have_tern() {
+    if !have_tool("tern", "--version") {
         return;
     }
     let daemon = TernDaemon::start("check");
@@ -497,12 +477,7 @@ fn provider_show_and_check_report_tern_and_default_chooses_it() {
         .env("TERN_WINDOW_KEY", "")
         .output()
         .unwrap();
-    assert!(
-        check_out.status.success(),
-        "provider check failed: {}",
-        String::from_utf8_lossy(&check_out.stderr)
-    );
-    let report: Value = serde_json::from_slice(&check_out.stdout).unwrap();
+    let report = json_out(&check_out);
     assert_eq!(report["chose"]["name"], "tern");
     assert_eq!(report["chose"]["how"], "default");
     assert_eq!(report["tern"]["answers"], true);

@@ -112,13 +112,8 @@ const CLOSE_TIME: Duration = Duration::from_millis(1500);
 /// `close`: `terminal.kill` of `TERMINAL`; done for one already finished
 /// or not found.
 fn close(given: &Given) -> Result<(), Failure> {
-    close_within(given, CLOSE_TIME)
-}
-
-/// `close`, its requests, and a version for a message, having `time`.
-fn close_within(given: &Given, time: Duration) -> Result<(), Failure> {
     let terminal = given.text("terminal")?;
-    let mut core = Core::of(given, time)?;
+    let mut core = Core::of(given, CLOSE_TIME)?;
     needs(&core, methods(Capability::Close), || Window::of(given))?;
     kill(&mut core, &terminal).map_err(Failure::from)
 }
@@ -188,13 +183,6 @@ fn block_of(
         }
     }
     Ok((pane_of(&doc, terminal)?, doc))
-}
-
-/// An open done: the terminal it made, and what to warn of on stderr.
-#[derive(Debug, PartialEq, Eq)]
-struct Opened {
-    terminal: String,
-    warnings: Vec<String>,
 }
 
 /// `failure`, `notes` after its own words.

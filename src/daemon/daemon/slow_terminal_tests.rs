@@ -18,11 +18,6 @@ use std::sync::{Arc, Mutex};
 
 const TERMINAL: &str = "block:01a17fb6-c5b4-7d9c-8e1e-9fd2a65e8a50";
 
-/// The timer that bounds each of the rig's waits on the loop, so it checks
-/// whether it's done: its id, and the token it fires with.
-const PUMP_TIMER_ID: usize = 100;
-const PUMP_TIMER_TOKEN: usize = usize::MAX;
-
 /// How long the unread pane is held before the daemon counts as stalled.
 const STALL_LIMIT: Duration = Duration::from_secs(3);
 
@@ -297,23 +292,7 @@ impl Rig {
 
     /// Runs the daemon's loop, as `run` does, until `done`. Panics after 20 s.
     fn pump(&mut self, done: impl Fn(&Rig) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let mut events = [Event::default(); 16];
-        while !done(self) {
-            assert!(Instant::now() < deadline, "TestTimedOut");
-            self.d
-                .event_loop
-                .add_timer(PUMP_TIMER_ID, 50, PUMP_TIMER_TOKEN)
-                .unwrap();
-            let n = self.d.event_loop.wait(&mut events).unwrap().len();
-            for &e in &events[..n] {
-                if e.token != PUMP_TIMER_TOKEN {
-                    self.d.handle(e).unwrap();
-                }
-            }
-            assert!(self.d.stopped.is_none(), "{:?}", self.d.stopped);
-            self.d.after_batch().unwrap();
-        }
+        super::test_pump::pump(self, |r| &mut r.d, done);
     }
 
     /// Runs `code` in Neovim, without waiting for its answer.

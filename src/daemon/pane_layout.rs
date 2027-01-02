@@ -340,12 +340,8 @@ impl PaneLayout {
         let Node::Split(dir, kids) = node_at_mut(&mut self.root, up) else {
             unreachable!()
         };
-        let total = match dir {
-            Dir::Row => extent[0] + 1,
-            Dir::Column => extent[1],
-        };
-        let floors: Vec<u32> = kids.iter().map(|k| floor(&k.node, *dir, current)).collect();
-        if share_out(kids, &floors, total, current_kid(kids, current)).contains(&0) {
+        let (total, floors, sizes) = share_kids(kids, *dir, extent, current);
+        if sizes.contains(&0) {
             // some are cut: no room to give
             return;
         }
@@ -533,13 +529,23 @@ fn level_with(kids: &[Kid], dir: Dir, laid: &Laid, at: [u32; 2]) -> usize {
     last
 }
 
-fn contains(node: &Node, win: i64) -> bool {
-    path_to(node, win).is_some()
-}
-
 /// The kid holding window `current`, if any.
 fn current_kid(kids: &[Kid], current: i64) -> Option<usize> {
-    kids.iter().position(|k| contains(&k.node, current))
+    kids.iter()
+        .position(|k| path_to(&k.node, current).is_some())
+}
+
+/// `kids`' total cells shared along `dir` from their `ext` extent (`ext[0]`
+/// cols for a row, `ext[1]` rows for a column), their floors and sizes,
+/// `current` current.
+fn share_kids(kids: &[Kid], dir: Dir, ext: [u32; 2], current: i64) -> (u32, Vec<u32>, Vec<u32>) {
+    let floors: Vec<u32> = kids.iter().map(|k| floor(&k.node, dir, current)).collect();
+    let total = match dir {
+        Dir::Row => ext[0] + 1,
+        Dir::Column => ext[1],
+    };
+    let sizes = share_out(kids, &floors, total, current_kid(kids, current));
+    (total, floors, sizes)
 }
 
 /// The fewest cells `node`'s slot takes in a split running `dir`: across a
@@ -667,12 +673,7 @@ fn place(node: &Node, row: u32, col: u32, cols: u32, rows: u32, current: i64, ou
         }
         Node::Split(dir, kids) => (*dir, kids),
     };
-    let floors: Vec<u32> = kids.iter().map(|k| floor(&k.node, dir, current)).collect();
-    let total = match dir {
-        Dir::Row => cols + 1,
-        Dir::Column => rows,
-    };
-    let sizes = share_out(kids, &floors, total, current_kid(kids, current));
+    let (_, _, sizes) = share_kids(kids, dir, [cols, rows], current);
     let mut at = 0;
     for (k, &s) in kids.iter().zip(&sizes) {
         if s == 0 {
@@ -704,12 +705,8 @@ fn extent_of(root: &Node, path: &[usize], area: [u32; 2], current: i64) -> [u32;
         let Node::Split(dir, kids) = node else {
             unreachable!()
         };
-        let floors: Vec<u32> = kids.iter().map(|k| floor(&k.node, *dir, current)).collect();
-        let total = match dir {
-            Dir::Row => ext[0] + 1,
-            Dir::Column => ext[1],
-        };
-        let s = share_out(kids, &floors, total, current_kid(kids, current))[i];
+        let (_, _, sizes) = share_kids(kids, *dir, ext, current);
+        let s = sizes[i];
         ext = match dir {
             Dir::Row => [s.saturating_sub(1), ext[1]],
             Dir::Column => [ext[0], s],

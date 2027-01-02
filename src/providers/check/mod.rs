@@ -26,7 +26,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::choose::{self, ChooseBy, ConfigFile, HINT_NONE};
-use super::command::commands_env;
 use super::herdr_app::{self, check::HerdrAppReport};
 use super::tern::{self, check::TernReport};
 use super::tmux::{self, check::TmuxReport};
@@ -263,11 +262,8 @@ fn gather(o: &Options) -> Check {
 /// command, `{exe} provider builtin NAME`, whatever follows: a copied and
 /// changed table's too.
 fn runs_builtin(choice: &Choice, table: BuiltinTable) -> Vec<Capability> {
-    let tables: Vec<&config::Provider> = match choice {
-        Choice::Whole(p) => vec![p],
-        Choice::Pair(pair) => pair.terminal.iter().chain(pair.layout.iter()).collect(),
-        Choice::None | Choice::Builtin(_) => Vec::new(),
-    };
+    let tables: Vec<&config::Provider> =
+        super::tables(choice).into_iter().map(|(p, _)| p).collect();
     let words = ["{exe}", "provider", "builtin", table.name()];
     let mut caps: Vec<Capability> = tables
         .iter()
@@ -291,25 +287,15 @@ fn runs_builtin(choice: &Choice, table: BuiltinTable) -> Vec<Capability> {
 /// what it answered.
 fn run_config(check: &mut Check, file: &Path) {
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(NAME));
-    let env: Vec<(OsString, OsString)> = commands_env(&check.attach.env)
-        .into_iter()
-        .map(|(k, v)| (OsString::from_vec(k), OsString::from_vec(v)))
-        .collect();
-    let request = config::Request {
-        file: file.as_os_str().as_bytes().to_vec(),
-        version: env!("CARGO_PKG_VERSION").into(),
-        attach: check.attach.clone(),
-        time: config::TIME,
-    };
+    let env = choose::child_env(&check.attach.env);
+    let request = choose::config_request(file, check.attach.clone());
     let spawn = config::Spawn {
         exe: &exe,
         env: &env,
         group: None,
     };
     let outcome = config::run(spawn, &request);
-    let file_name = file
-        .file_name()
-        .map_or_else(|| config::FILE_NAME.into(), |n| n.to_string_lossy());
+    let file_name = choose::config_file_name(file);
     check.ran = Some(Ran {
         took: outcome.took,
         printed: outcome.printed.clone(),

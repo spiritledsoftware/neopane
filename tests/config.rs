@@ -14,11 +14,8 @@ use neopane::config::{
 };
 use neopane::name::NAME;
 
-/// The binary Cargo built for this test. Cargo names it, as Rust 1.100's
-/// build directory no longer has it beside the test's own binary.
-fn exe() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_neopane"))
-}
+mod support;
+use support::exe;
 
 /// A fresh directory for one fixture.
 fn fresh_dir() -> PathBuf {
