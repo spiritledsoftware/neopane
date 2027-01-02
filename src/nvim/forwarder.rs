@@ -741,4 +741,11 @@ mod tests {
             drain_requests(&mut peer)
         );
     }
+
+    #[test]
+    fn dcs_replies_do_not_take_focus() {
+        let f = Forwarder::default();
+        assert_eq!(Taking::Nothing, f.taking(b"\x1bP1+r544e=787465726d\x1b\\"));
+        assert_eq!(Taking::Nothing, f.taking(b"\x1bP1+r544e\x1b"));
+    }
 }
