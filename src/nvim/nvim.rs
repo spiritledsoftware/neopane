@@ -13,44 +13,6 @@ use super::framer::{self, Framer};
 use super::msgpack;
 use super::rpc;
 
-#[derive(Debug)]
-#[doc(hidden)]
-pub enum Error {
-    Io(io::Error),
-    Framer(framer::Error),
-    Rpc(rpc::Error),
-}
-
-impl From<io::Error> for Error {
-    fn from(e: io::Error) -> Self {
-        Error::Io(e)
-    }
-}
-
-impl From<framer::Error> for Error {
-    fn from(e: framer::Error) -> Self {
-        Error::Framer(e)
-    }
-}
-
-impl From<rpc::Error> for Error {
-    fn from(e: rpc::Error) -> Self {
-        Error::Rpc(e)
-    }
-}
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Error::Io(e) => write!(f, "{e}"),
-            Error::Framer(e) => write!(f, "{e}"),
-            Error::Rpc(e) => write!(f, "{e}"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
-
 /// One whole message's bytes, owned, so handling it doesn't borrow the
 /// `Nvim` it came from.
 #[derive(Debug, Clone, PartialEq, Eq)]

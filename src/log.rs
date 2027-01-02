@@ -180,12 +180,6 @@ pub fn set_level(level: LogLevel) {
     LOG.set_level(level);
 }
 
-/// Whether lines at `level` are logged.
-#[inline]
-pub fn enabled(level: LogLevel) -> bool {
-    LOG.enabled(level)
-}
-
 /// Whether traces are kept: the level is `debug`.
 #[inline]
 pub fn tracing() -> bool {
@@ -390,11 +384,6 @@ impl Traces {
     /// Whether the buffer should be written out before it grows.
     pub fn is_full(&self) -> bool {
         self.buf.len() >= TRACES_CAPACITY - 256
-    }
-
-    /// The lines kept.
-    pub fn pending(&self) -> &[u8] {
-        &self.buf
     }
 
     /// Writes the lines kept to `w`, in one write, and empties the buffer.

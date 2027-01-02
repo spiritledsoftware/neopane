@@ -52,13 +52,6 @@ impl Frame {
         Ok(())
     }
 
-    /// The frame's bytes.
-    pub fn encode(&self) -> Result<Vec<u8>, Error> {
-        let mut out = Vec::new();
-        Self::encode_into(self.kind, &self.payload, &mut out)?;
-        Ok(out)
-    }
-
     /// The first frame in `buf` and the bytes it took, or None until all of
     /// it has arrived. A bad kind or an over-long length is an error as soon
     /// as the header is in, so a reader never buffers past the limit.

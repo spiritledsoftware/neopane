@@ -8,7 +8,7 @@ mod message;
 mod pane_id;
 mod value;
 
-pub use command::{attach_command, attach_json, attach_line, attach_vars, posix_quote};
+pub use command::{attach_command, attach_line};
 pub use frame::Frame;
 pub use message::{
     Accept, End, Ending, Hello, Message, OpenFile, Purpose, Refusal, Reply, Size, Status, Terminal,

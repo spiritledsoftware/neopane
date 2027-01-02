@@ -1182,12 +1182,6 @@ impl HcCore {
         self.call("terminal.get", serde_json::json!({ "terminal": terminal }))
     }
 
-    /// The path of the tty terminal `terminal`'s process runs on, such as
-    /// `/dev/ttys004`; None if it can't be read.
-    pub fn tty_of(&self, terminal: &str) -> Option<String> {
-        tty_of_pid(self.terminal(terminal)["pid"].as_u64()?)
-    }
-
     /// Its Herdr app doc, and the doc's version.
     pub fn doc(&self) -> (serde_json::Value, u64) {
         let got = self.call("doc.get", serde_json::json!({ "name": "herdr-app" }));
