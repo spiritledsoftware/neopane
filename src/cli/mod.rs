@@ -13,7 +13,6 @@ use crate::daemon::dir::{Address, valid_name};
 use crate::name::NAME;
 
 pub use crate::daemon::find::Target;
-pub use crate::name::repo_url;
 pub use help::{PANE_PROVIDER_PROTOCOLS, debug_help, help, version};
 pub use nvim_args::Reading;
 

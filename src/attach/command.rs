@@ -1,11 +1,10 @@
-//! The attach command a requested pane's terminal runs, as words and as the
-//! two environment variables pane provider commands get.
+//! The attach command a requested pane's terminal runs, as words and as a
+//! shell-quoted line.
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
 use super::{PaneId, Transport};
-use crate::name;
 
 /// `{attach}`: `[exe, "attach", "--address", A, "--pane", ID]`, with
 /// `--transport relay` added under the relay diagnostic.
@@ -36,7 +35,7 @@ fn bare(b: u8) -> bool {
 
 /// `word` as a POSIX shell reads it back: bare when every byte is in
 /// `[A-Za-z0-9_@%+=:,./-]`, else in single quotes, each `'` as `'\''`.
-pub fn posix_quote(word: &OsStr) -> OsString {
+fn posix_quote(word: &OsStr) -> OsString {
     let b = word.as_bytes();
     if !b.is_empty() && b.iter().all(|&c| bare(c)) {
         return word.into();
@@ -64,24 +63,6 @@ pub fn attach_line(words: &[OsString]) -> OsString {
         out.push(posix_quote(w));
     }
     out
-}
-
-/// The words as a compact JSON array: `<NAME>_ATTACH_JSON`. None if a word
-/// isn't UTF-8.
-pub fn attach_json(words: &[OsString]) -> Option<String> {
-    let strs: Vec<&str> = words.iter().map(|w| w.to_str()).collect::<Option<_>>()?;
-    Some(serde_json::to_string(&strs).expect("strings serialize"))
-}
-
-/// The variables a pane provider command gets for `words`: `<NAME>_ATTACH`
-/// always, `<NAME>_ATTACH_JSON` when every word is UTF-8.
-pub fn attach_vars(words: &[OsString]) -> Vec<(String, OsString)> {
-    let upper = name::upper();
-    let mut vars = vec![(format!("{upper}_ATTACH"), attach_line(words))];
-    if let Some(json) = attach_json(words) {
-        vars.push((format!("{upper}_ATTACH_JSON"), json.into()));
-    }
-    vars
 }
 
 #[cfg(test)]

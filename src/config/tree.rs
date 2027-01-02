@@ -194,19 +194,6 @@ fn write(out: &mut Vec<u8>, tree: &Tree, levels: usize) -> Result<(), Limit> {
     Ok(())
 }
 
-/// The tree `bytes` encode, all of them, within the limits.
-pub fn decode(bytes: &[u8]) -> Result<Tree, DecodeError> {
-    let mut r = Reader { bytes, at: 0 };
-    let tree = r.tree()?;
-    if r.at != bytes.len() {
-        return Err(DecodeError(format!(
-            "{} bytes after the tree",
-            bytes.len() - r.at
-        )));
-    }
-    Ok(tree)
-}
-
 /// Reads frozen-encoding values from a byte slice.
 pub(crate) struct Reader<'a> {
     pub(crate) bytes: &'a [u8],

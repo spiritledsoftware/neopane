@@ -20,9 +20,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub use builtin::BuiltinTable;
-pub use check::{Builtin, Capability, Choice, Chosen, Pair, Problem, Problems, Provider, check};
+pub use check::{Builtin, Capability, Choice, Chosen, Pair, Problems, Provider, check};
 pub use runner::{Failure, MAX_PRINTED, Outcome, Spawn, run};
-pub use wire::{Answer, Attach, Request};
+pub use wire::{Attach, Request};
 
 use crate::name::{NAME, upper};
 
