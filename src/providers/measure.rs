@@ -29,7 +29,7 @@ pub(crate) fn least_squares(points: &[(f64, f64)]) -> Option<(f64, f64)> {
         covariance += (s - mean_share) * (c - mean_cells);
         variance += (s - mean_share).powi(2);
     }
-    if !(variance > 0.0) {
+    if !variance.is_finite() || variance <= 0.0 {
         return None;
     }
     let outer = covariance / variance;
