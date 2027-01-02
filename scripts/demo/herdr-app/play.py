@@ -27,24 +27,10 @@ import shlex
 import socket
 import subprocess
 import sys
-import time
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(here))
-import tape
-
-KEYS = {
-    "Enter": "enter",
-    "Escape": "esc",
-    "Space": "space",
-    "Backspace": "backspace",
-    "Delete": "delete",
-    "Tab": "tab",
-    "Up": "up",
-    "Down": "down",
-    "Left": "left",
-    "Right": "right",
-}
+import playback
 
 # What hc's keys spell as typed: a US keyboard's unshifted keys, and
 # letters with Shift. Its shifted symbols are missing: it takes `shift+;`,
@@ -154,114 +140,37 @@ def nvim_input(ch):
         sys.exit(f"nvim_input {ch!r}: {reply!r}")
 
 
-def key_name(word):
-    if word in KEYS:
-        return KEYS[word]
-    mod, _, key = word.partition("+")
-    return f"{mod.lower()}+{KEYS.get(key, key.lower())}"
+class HerdrApp(playback.Backend):
+    keys = {**playback.KEYS, "Escape": "esc"}
+    custom_word = "HerdrApp"
 
+    def __init__(self, core):
+        self.core = core
 
-def tape_root():
-    return os.path.abspath(os.path.join(here, "..", "..", ".."))
+    def begin_type(self, text):
+        # one channel for the whole text, so its characters keep
+        # their order; the terminal found before its time comes
+        to_nvim = any(ch in FALLBACK for ch in text)
+        terminal = None if to_nvim else self.core.focused()
+        if to_nvim:
+            return nvim_input
+        return lambda ch: self.core.press(terminal, ch)
+
+    def begin_keys(self, word):
+        terminal = self.core.focused()
+        key = playback.key_name(word, self.keys)
+        return lambda: self.core.call(
+            "terminal.keys", {"terminal": terminal, "keys": [key]}
+        )
+
+    def custom(self, rest):
+        herdr_app(*shlex.split(rest))
 
 
 def main():
     path, window, out = sys.argv[1:4]
-    core = Core()
-    winrec = os.path.join(tape_root(), "target", "demo", "winrec")
-    # the recorder, once Show starts it: stopped however the tape ends
-    recording = []
-    try:
-        at = play(path, core, winrec, window, out, recording)
-    finally:
-        for recorder in recording:
-            recorder.terminate()
-            recorder.wait()
-    print(f"{at:.3f}")
-
-
-def play(path, core, winrec, window, out, recording):
-    """Plays tape `path`, adding the recorder it starts to `recording`:
-    the shown part's length."""
-    speed = 0.05
-    shown = False
-    start = 0.0
-    at = 0.0  # seconds into the shown part this step starts at
-
-    def wait():
-        # hidden steps run as they come; shown ones at their time
-        if shown:
-            delay = start + at - time.monotonic()
-            if delay > 0:
-                time.sleep(delay)
-
-    with open(path) as f:
-        lines = f.read().splitlines()
-    for raw in lines:
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        word = line.split()[0]
-        if word == "Set" and line.split()[1] == "TypingSpeed":
-            speed = tape.seconds(line.split()[2])
-        elif word in ("Set", "Require", "Output"):
-            continue
-        elif word == "Hide":
-            shown = False
-        elif word == "Show":
-            recorder = subprocess.Popen(
-                [winrec, window, "record", out, "30"],
-                stdout=subprocess.PIPE,
-                text=True,
-            )
-            recording.append(recorder)
-            if recorder.stdout.readline().strip() != "recording":
-                sys.exit("winrec didn't start")
-            shown = True
-            start = time.monotonic()
-            at = 0.0
-        elif word == "Sleep":
-            pause = tape.seconds(line.split()[1])
-            if shown:
-                at += pause
-                wait()
-            else:
-                time.sleep(pause)
-        elif word.startswith("Type"):
-            each = tape.seconds(word[5:]) if word.startswith("Type@") else speed
-            text = line.split(None, 1)[1][1:-1]
-            # one channel for the whole text, so its characters keep
-            # their order; the terminal found before its time comes
-            to_nvim = any(ch in FALLBACK for ch in text)
-            terminal = None if to_nvim else core.focused()
-            for ch in text:
-                wait()
-                if to_nvim:
-                    nvim_input(ch)
-                else:
-                    core.press(terminal, ch)
-                at += each
-                if not shown:
-                    time.sleep(each)
-        elif word == "HerdrApp":
-            wait()
-            herdr_app(*shlex.split(line[len("HerdrApp") :]))
-        elif m := tape.KEY_RE.match(line):
-            each = tape.seconds(m.group(2)[1:]) if m.group(2) else speed
-            terminal = core.focused()
-            for _ in range(int(m.group(3) or 1)):
-                wait()
-                core.call(
-                    "terminal.keys",
-                    {"terminal": terminal, "keys": [key_name(m.group(1))]},
-                )
-                at += each
-                if not shown:
-                    time.sleep(each)
-        else:
-            sys.exit(f"{path}: can't play {line}")
-    wait()
-    return at
+    backend = HerdrApp(Core())
+    print(f"{playback.play(path, window, out, backend):.3f}")
 
 
 if __name__ == "__main__":

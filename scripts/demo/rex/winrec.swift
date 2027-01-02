@@ -81,8 +81,12 @@ final class Recorder: NSObject, SCStreamOutput {
 }
 
 let args = CommandLine.arguments
+let usage = "usage: winrec WINDOW-ID shot OUT.png | record OUT.mp4 FPS | size"
 guard args.count >= 3, let id = CGWindowID(args[1]) else {
-  fail("usage: winrec WINDOW-ID shot OUT.png | record OUT.mp4 FPS | size")
+  fail(usage)
+}
+if (args[2] == "shot" || args[2] == "record") && args.count < 4 {
+  fail(usage)
 }
 let scale = NSScreen.main?.backingScaleFactor ?? 2
 
