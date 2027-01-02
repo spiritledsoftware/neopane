@@ -426,6 +426,10 @@ enum State {
     Osc,
     /// Read ESC inside an OSC string: `\` ends it.
     OscEscape,
+    /// Inside ESC P ... (a DCS string): terminal replies, discarded.
+    Dcs,
+    /// Read ESC inside a DCS string: `\` ends it.
+    DcsEscape,
 }
 
 /// An event before its byte slices are resolved. The state machine can't
@@ -473,9 +477,12 @@ pub(crate) struct Parser {
     /// A marker right after `ESC [`, such as `<` for SGR mouse reports.
     marker: u8,
 
-    /// A UTF-8 character being collected, and how many bytes it still needs.
+    /// A UTF-8 character being collected, how many bytes it still needs, and
+    /// the valid inclusive range for the next continuation byte.
     codepoint: u32,
     utf8_left: u8,
+    utf8_min: u8,
+    utf8_max: u8,
 
     /// A lone ESC was followed by a key: that key gets Alt.
     alt: bool,
@@ -503,6 +510,8 @@ impl Default for Parser {
             marker: 0,
             codepoint: 0,
             utf8_left: 0,
+            utf8_min: 0x80,
+            utf8_max: 0xbf,
             alt: false,
             in_paste: false,
             kitty: false,
@@ -616,13 +625,16 @@ impl Parser {
         match self.state {
             State::Ground => self.ground(byte),
             State::Utf8 => {
-                if byte & 0xc0 != 0x80 {
-                    // Not a continuation byte: the character was cut short.
-                    // Report that, then read this byte again from `ground`.
+                if !(self.utf8_min..=self.utf8_max).contains(&byte) {
+                    // Not a valid continuation byte: the character was cut
+                    // short or ill-formed. Report that, then read this byte
+                    // again from `ground` (RFC 3629 maximal subpart).
                     self.state = State::Ground;
                     self.pos -= 1;
                     return Some(self.key_event(Key::Codepoint(0xfffd), Mods::default()));
                 }
+                self.utf8_min = 0x80;
+                self.utf8_max = 0xbf;
                 self.codepoint = (self.codepoint << 6) | u32::from(byte & 0x3f);
                 self.utf8_left -= 1;
                 if self.utf8_left > 0 {
@@ -650,6 +662,9 @@ impl Parser {
                     b']' => {
                         self.record(byte);
                         self.state = State::Osc;
+                    }
+                    b'P' if !self.in_paste => {
+                        self.state = State::Dcs;
                     }
                     0x1b => {
                         // Two ESCs: the first was the Escape key; the second
@@ -756,6 +771,28 @@ impl Parser {
                 self.state = State::Osc;
                 None
             }
+            State::Dcs => {
+                match byte {
+                    0x1b => self.state = State::DcsEscape,
+                    0x18 | 0x1a => self.state = State::Ground,
+                    _ => {}
+                }
+                None
+            }
+            State::DcsEscape => {
+                match byte {
+                    // Silently discard DCS replies: emitting `Event::Unknown`
+                    // would trigger focus-theft via `Forwarder::taking()`.
+                    b'\\' => self.state = State::Ground,
+                    0x1b => {}
+                    0x18 | 0x1a => self.state = State::Ground,
+                    _ => {
+                        self.start_sequence();
+                        self.pos -= 1;
+                    }
+                }
+                None
+            }
         }
     }
 
@@ -784,22 +821,39 @@ impl Parser {
                 ctrl,
             )),
             0x20..=0x7e => Some(self.key_event(Key::Codepoint(u32::from(byte)), none)),
-            // The first byte of a multi-byte UTF-8 character says its length.
-            0xc0..=0xff => {
-                // The length is the number of leading one bits.
-                let len = match byte.leading_ones() {
-                    2 => 2,
-                    3 => 3,
-                    4 => 4,
-                    _ => return Some(self.key_event(Key::Codepoint(0xfffd), none)),
-                };
-                self.codepoint = u32::from(byte & (0x7fu8 >> len));
-                self.utf8_left = len - 1;
+            // Valid multi-byte UTF-8 lead bytes (RFC 3629) and their 2nd-byte bounds.
+            0xc2..=0xdf => {
+                self.codepoint = u32::from(byte & 0x1f);
+                self.utf8_left = 1;
+                self.utf8_min = 0x80;
+                self.utf8_max = 0xbf;
                 self.state = State::Utf8;
                 None
             }
-            // A continuation byte with no start: invalid UTF-8.
-            0x80..=0xbf => Some(self.key_event(Key::Codepoint(0xfffd), none)),
+            0xe0..=0xef => {
+                self.codepoint = u32::from(byte & 0x0f);
+                self.utf8_left = 2;
+                (self.utf8_min, self.utf8_max) = match byte {
+                    0xe0 => (0xa0, 0xbf),
+                    0xed => (0x80, 0x9f),
+                    _ => (0x80, 0xbf),
+                };
+                self.state = State::Utf8;
+                None
+            }
+            0xf0..=0xf4 => {
+                self.codepoint = u32::from(byte & 0x07);
+                self.utf8_left = 3;
+                (self.utf8_min, self.utf8_max) = match byte {
+                    0xf0 => (0x90, 0xbf),
+                    0xf4 => (0x80, 0x8f),
+                    _ => (0x80, 0xbf),
+                };
+                self.state = State::Utf8;
+                None
+            }
+            // Stray continuation bytes, overlong leads (0xc0..=0xc1), and 0xf5..=0xff.
+            0x80..=0xc1 | 0xf5..=0xff => Some(self.key_event(Key::Codepoint(0xfffd), none)),
         }
     }
 
@@ -866,6 +920,9 @@ impl Parser {
                 _ => None,
             },
             b'Z' => {
+                if self.field(1, 1, 1) == 3 {
+                    return None;
+                }
                 return Some(self.key_event(
                     Key::Named(Named::Tab),
                     Mods {
@@ -880,6 +937,9 @@ impl Parser {
             _ => None,
         };
         if let Some(n) = named {
+            if self.field(1, 1, 1) == 3 {
+                return None;
+            }
             return Some(self.key_event(Key::Named(n), mods));
         }
         Some(Raw::UnknownSequence)
@@ -1317,5 +1377,114 @@ mod tests {
         expect_events(&[b"\x1b[57441;2u"], &[Event::Unknown(b"\x1b[57441;2u")]);
         // Legacy sequences can carry an event type too.
         expect_events(&[b"\x1b[1;5:1C"], &[test_named(Named::Right, CTRL)]);
+        // Functional CSI release events (:3) are dropped; repeats (:2) still emit.
+        expect_events(
+            &[b"\x1b[1;1:3A\x1b[1;5:3F\x1b[3;1:3~\x1b[1;2:3Z\x1b[1:1;1:3A\x1b[1;:3A"],
+            &[],
+        );
+        expect_events(
+            &[b"\x1b[1;1:2A\x1b[1;5:2F\x1b[3;1:2~\x1b[1;2:2Z\x1b[1;5;3A"],
+            &[
+                test_named(Named::Up, NONE),
+                test_named(Named::End, CTRL),
+                test_named(Named::Delete, NONE),
+                test_named(
+                    Named::Tab,
+                    Mods {
+                        shift: true,
+                        ..NONE
+                    },
+                ),
+                test_named(Named::Up, CTRL),
+            ],
+        );
+    }
+
+    #[test]
+    fn dcs_sequences_are_discarded_and_recover() {
+        // Normal DCS terminated by ST, split across reads, and with embedded BEL / 0x9c.
+        expect_events(&[b"\x1bP1+r544e=787465726d\x1b\\a"], &[test_key('a', NONE)]);
+        expect_events(
+            &[b"\x1b", b"P1+r", b"544e\x07\xc2\x9c", b"\x1b", b"\\b"],
+            &[test_key('b', NONE)],
+        );
+        // CAN (0x18) and SUB (0x1a) abort a DCS sequence.
+        expect_events(
+            &[b"\x1bPpayload\x18a\x1bPpayload\x1ab"],
+            &[test_key('a', NONE), test_key('b', NONE)],
+        );
+        // Truncated DCS followed by CSI recovers into the CSI key.
+        expect_events(&[b"\x1bPtruncated\x1b[A"], &[test_named(Named::Up, NONE)]);
+        expect_events(
+            &[b"\x1bPtruncated\x1b\x1b[A"],
+            &[test_named(Named::Up, NONE)],
+        );
+        // Inside bracketed paste, a large DCS (> MAX_SEQUENCE) streams as paste
+        // and still terminates on ESC [ 201 ~.
+        let mut payload = Vec::new();
+        payload.extend_from_slice(b"\x1b[200~\x1bP");
+        payload.extend_from_slice(&[b'x'; 80]);
+        payload.extend_from_slice(b"\x1b\\\x1b[201~z");
+        let mut parser = Parser::default();
+        parser.feed(&payload);
+        assert_eq!(Some(Event::PasteStart), parser.next());
+        let mut pasted = Vec::new();
+        loop {
+            match parser.next() {
+                Some(Event::Paste(chunk)) => pasted.extend_from_slice(chunk),
+                Some(Event::PasteEnd) => break,
+                other => panic!("unexpected event in paste: {other:?}"),
+            }
+        }
+        let mut expected_paste = Vec::new();
+        expected_paste.extend_from_slice(b"\x1bP");
+        expected_paste.extend_from_slice(&[b'x'; 80]);
+        expected_paste.extend_from_slice(b"\x1b\\");
+        assert_eq!(expected_paste, pasted);
+        assert_eq!(Some(test_key('z', NONE)), parser.next());
+        assert_eq!(None, parser.next());
+        assert!(parser.at_ground());
+    }
+
+    #[test]
+    fn utf8_maximal_subpart_validation() {
+        let fffd = test_key('\u{fffd}', NONE);
+        // Overlong 2-byte sequence (\xc0\x80): each byte is an ill-formed subpart.
+        expect_events(&[b"\xc0\x80"], &[fffd, fffd]);
+        // Overlong 3-byte sequence (\xe0\x80a): 0xe0 rejected on 0x80, 0x80 rejected, then 'a'.
+        expect_events(&[b"\xe0\x80a"], &[fffd, fffd, test_key('a', NONE)]);
+        // Valid 2nd byte then non-continuation (\xe0\xa0a): 2-byte maximal subpart, then 'a'.
+        expect_events(&[b"\xe0\xa0a"], &[fffd, test_key('a', NONE)]);
+        // UTF-8 surrogate (\xed\xa0\x80): three maximal subparts.
+        expect_events(&[b"\xed\xa0\x80"], &[fffd, fffd, fffd]);
+        // Above U+10FFFF (\xf4\x90\x80\x80): four maximal subparts.
+        expect_events(&[b"\xf4\x90\x80\x80"], &[fffd, fffd, fffd, fffd]);
+        // ESC before invalid lead byte consumes Alt on the first U+FFFD only.
+        expect_events(&[b"\x1b\xc0\x80"], &[test_key('\u{fffd}', ALT), fffd]);
+        // Valid boundary codepoints still decode cleanly.
+        expect_events(
+            &["\u{0080}\u{0800}\u{d7ff}\u{e000}\u{10000}\u{10ffff}".as_bytes()],
+            &[
+                test_key('\u{0080}', NONE),
+                test_key('\u{0800}', NONE),
+                test_key('\u{d7ff}', NONE),
+                test_key('\u{e000}', NONE),
+                test_key('\u{10000}', NONE),
+                test_key('\u{10ffff}', NONE),
+            ],
+        );
+        // `at_ground()` accurately reflects UTF-8 state.
+        let mut parser = Parser::default();
+        parser.feed(b"\xc0");
+        assert_eq!(Some(fffd), parser.next());
+        assert!(parser.at_ground());
+        parser.feed(b"\xe0");
+        assert_eq!(None, parser.next());
+        assert!(!parser.at_ground());
+        parser.feed(b"\x80");
+        assert_eq!(Some(fffd), parser.next());
+        assert_eq!(Some(fffd), parser.next());
+        assert_eq!(None, parser.next());
+        assert!(parser.at_ground());
     }
 }
