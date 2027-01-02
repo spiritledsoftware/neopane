@@ -3,8 +3,7 @@
 What a command pane provider's capability is given, what it prints, and what
 its exit status means. Decided in #86 and #93, recorded in ADR 0006;
 choosing a pane provider is ADR 0007. `<name>` and `<NAME>` stand for the
-tool's name, lower and upper case. The code is `src/providers/command/`; a
-test checks every capability and variable it runs with appears here.
+tool's name, lower and upper case. The code is `src/providers/command/`.
 
 This is protocol 1: a command gets it as `<NAME>_PROTOCOL`, the highest
 number both its table's `protocols` and the daemon list. New variables,
@@ -649,9 +648,9 @@ pane, a block of the doc.
   answering one JSON object, found on `PATH`, else at
   `~/.local/bin/herdr-app`, where an installed Herdr.app keeps it; else
   none, `no herdr-app on PATH, nor at /Users/me/.local/bin/herdr-app`,
-  which `find` refuses with and `open_beside`, `open_tab_page`, `focus`
-  and `focus_direction` exit 69 with; `report_layout` reports without a
-  focus.
+  which `find` refuses with and `open_beside`, `open_tab_page`, `focus`,
+  `focus_direction` and `resize` exit 69 with; `report_layout` reports
+  without a focus.
   `close` never runs it but for a version. With no window under its home,
   `herdr-app` exits 2, saying so on stderr. A window act is `herdr-app do
   COMMAND JSON`. A command a capability acts with that the app lacks, or an

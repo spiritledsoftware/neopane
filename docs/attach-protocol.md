@@ -4,8 +4,7 @@ How a helper (`<name> attach`) and a daemon talk: the frames, the hello and
 its answers, the reasons an attach is refused or ends, and the attach
 command. Decided in #91 and #94, recorded in ADR 0013. `<name>` and
 `<NAME>` stand for the tool's name, lower and upper case. The code is
-`src/attach/`; a test checks every field and reason name it sends appears
-here.
+`src/attach/`.
 
 ## Transports
 
@@ -297,12 +296,13 @@ Every Neovim pane has a pane id: a number and a token joined by `-`, such as
 fitting a `u32`. Every character is bare-word safe.
 
 - Numbers start at 1 and are never reused within a daemon. The token comes
-  from the OS random source (`getentropy` or `getrandom`; `ProcessPrng` on
-  Windows).
+  from the OS random source (`arc4random_buf` on macOS and FreeBSD,
+  `getrandom` on Linux and Android).
 - A requested pane's id is minted before the pane provider command runs; a
   self-attached pane's on accept. The pane title is `<name>-<token>`.
 - A requested id is good for one attach, from minting until the first of: an
-  attach takes it; the attach timeout (5 s from `open` finishing) runs out;
+  attach takes it; the attach timeout (5 s by default from `open`
+  finishing) runs out;
   nothing wants the pane any more; pending requests are cancelled as the
   daemon goes unattached; the daemon ends.
 - The daemon remembers every id it minted, as minted, taken or expired, to

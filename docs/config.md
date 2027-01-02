@@ -2,8 +2,8 @@
 
 Your own Lua file chooses each daemon's pane provider: what gives Neovim's
 windows terminals of their own (ADR 0007). With no file, the built-in default
-chooses: tmux, herdr, zellij or the Herdr app in a pane of its own, Rex
-inside Rex, else none (see
+chooses: tmux, herdr, zellij, the Herdr app or Tern in a pane of its own,
+Rex inside Rex, else none (see
 [The default](#the-default) and
 [Built-in pane providers](#built-in-pane-providers)). `docs/capabilities.md`
 is the contract of a pane provider's commands.
@@ -365,7 +365,7 @@ The report's sections:
 |---|---|
 | `config` | the file; `no file: neopane.default chooses`; or `skipped: hint none` |
 | `attach` | its tty (or `no terminal`), pid, working directory, daemon name and hint |
-| `ran` | how long the file took and the lines it printed; or its Lua error, with Lua's traceback where it gives one, the timeout, or why it ended without answering |
+| `ran` | how long the file took and the lines it printed; or its Lua error, the timeout, or why it ended without answering |
 | `chose` | none, `"rex"`, a table, a pair or one side alone, its name and Lua path, and whether `provider()` or `neopane.default` chose |
 | `default` | when `neopane.default` chose with no file: the built-ins the environment names (`default  names tmux and rex`), and each `inside` it asked, as `  inside.tmux  no: <why>` |
 | `whole`, `terminal`, `layout` | each table in use, by its role: its name, Lua path and agreed protocol; each capability it gives, present (its argv on one line, and its timeout), ignored (and why) or absent (and what does without it, such as `open_float  absent: float groups are drawn in panes`). A pair's terminal side lists the one-step capabilities too, absent from a pair, and either side lists any it gave that are ignored. `live layout` (`yes: report_layout and events`, `yes: report_layout (read after each act)` or `no: each pane is its own layout area`), `reach` (its context variables, with this attach's values) and `find vars` show for a table that gives the layout, so not for a terminal side; `attach timeout`, such as `5 s (default)`, for one that opens terminals, so not for a layout side |
@@ -657,9 +657,9 @@ it is a built-in of its own, `herdr-app` (ADR 0019), apart from herdr, the
 terminal multiplexer above. The default knows it by the variables each of
 its terminals has, `HC_TERMINAL_ID` and `HC_TERMINAL_SOCKET`, never by
 `TERM_PROGRAM`, which says `ghostty`; where another built-in's variables
-are set too, it asks `neopane.inside.herdr_app` last of the multiplexers
-(see [The default](#the-default)). Its `find` runs the same proof: the
-terminal live in the hc core at `HC_TERMINAL_SOCKET`, on this terminal's
+are set too, it asks `neopane.inside.herdr_app` after tmux's, herdr's and
+zellij's (see [The default](#the-default)). Its `find` runs the same proof:
+the terminal live in the hc core at `HC_TERMINAL_SOCKET`, on this terminal's
 tty, shown in one Herdr app pane, and a Herdr app window answering. Its
 reach is that hc core and the app's home, `HERDR_APP_HOME` (else
 `~/.config/herdr-app`): a Herdr app space is no boundary, and a terminal of
@@ -670,10 +670,12 @@ app's and the core's versions.
 It reads the hc core through its socket and acts on the window through the
 `herdr-app` command, found on `PATH`, else at `~/.local/bin/herdr-app`,
 where an installed Herdr.app keeps it. `resize` also reads the app's
-`view.json` under its home, which alone says which pane is zoomed. No version is required: a method a
-capability needs and the core lacks, or a command `herdr-app` lacks, or no
-`herdr-app` at all, it names, with both versions, and does without (exit
-69); `find` refuses instead.
+`view.json` under its home, which alone says which pane is zoomed. No
+version is required: a method a capability needs and the core lacks, or a
+command `herdr-app` lacks, it names, with both versions, and does without
+(exit 69); `find` refuses instead. With no `herdr-app`, `find` refuses and
+the window capabilities exit 69, naming where they looked; `report_layout`
+reports without a focus, and `close` needs only the core.
 
 Each Neovim window gets a Herdr app pane of its own, split beside the pane
 it came from, running its attach with no shell (ADR 0020). Its limits, for
@@ -755,13 +757,15 @@ window (`TERN_WINDOW_KEY`), with no `tern` binary required. It needs Tern
 
 `neopane provider types` writes the config's types for lua-language-server
 (LuaLS) into the config's directory: the directory of `--config FILE`, else
-of `$NEOPANE_CONFIG`, else `~/.config/neopane` (created if missing).
+of `$NEOPANE_CONFIG`, else `$XDG_CONFIG_HOME/neopane` (an absolute
+`XDG_CONFIG_HOME` only), else `~/.config/neopane` (created if missing).
 
 - `types/neopane.lua`, a `---@meta` file with the global `neopane` and the
   classes `neopane.Config`, `neopane.Attach`, `neopane.Provider`,
-  `neopane.Timeouts`, `neopane.Pair`, `neopane.Choice`, `neopane.RunOptions` and
-  `neopane.RunResult`. It is rewritten each time: run the command again after
-  upgrading neopane. Its second line names the build that wrote it.
+  `neopane.Timeouts`, `neopane.Pair`, `neopane.Choice`, `neopane.Builtin`,
+  `neopane.RunOptions` and `neopane.RunResult`. It is rewritten each time:
+  run the command again after upgrading neopane. Its second line names the
+  build that wrote it.
 - `.luarc.json`, only if there is none: LuaLS's `$schema` and
   `"runtime.version": "Lua 5.1"`. It never sets `workspace.library`, since
   the types file is inside the workspace. Edit it as you like; later runs keep
