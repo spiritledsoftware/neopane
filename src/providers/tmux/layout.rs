@@ -21,6 +21,7 @@
 
 use serde_json::{Value, json};
 
+use super::focus::latest_client_id;
 use super::server::Server;
 use super::window_layout::parse;
 use super::{is_pane_id, is_window_id};
@@ -151,20 +152,7 @@ fn layout(panes: &[u8], clients: &[u8], windows: &[u8]) -> Result<Value, String>
 /// The pane the most recently active client shows: the first of the
 /// latest.
 fn focus(clients: &[u8]) -> Option<String> {
-    let clients = std::str::from_utf8(clients).ok()?;
-    let mut latest: Option<(u64, &str)> = None;
-    for line in clients.lines() {
-        let Some((Ok(activity), pane)) = line
-            .split_once(' ')
-            .map(|(a, p)| (a.parse::<u64>(), p.trim()))
-        else {
-            continue;
-        };
-        if is_pane_id(pane.as_bytes()) && latest.is_none_or(|(a, _)| activity > a) {
-            latest = Some((activity, pane));
-        }
-    }
-    latest.map(|(_, pane)| pane.to_string())
+    latest_client_id(clients, is_pane_id)
 }
 
 /// The top left of the content of the pane `line`, a line of `PANES`,

@@ -6,21 +6,29 @@
 
 use serde_json::Value;
 
-/// The ids of every block of `doc` showing terminal `terminal`, in the
-/// doc's order: its Herdr app panes.
-pub(super) fn panes_of(doc: &Value, terminal: &str) -> Vec<String> {
-    let mut found = Vec::new();
+/// Calls `f` on each block of `doc` showing `terminal`, and the space
+/// holding it, in the doc's order.
+fn blocks_of(doc: &Value, terminal: &str, mut f: impl FnMut(&Value, &Value)) {
     for space in doc["spaces"].as_array().into_iter().flatten() {
         for tab in space["tabs"].as_array().into_iter().flatten() {
             walk(&tab["root"], &mut |node| {
-                if node["content"]["terminal"] == terminal
-                    && let Some(pane) = node["id"].as_str()
-                {
-                    found.push(pane.to_string());
+                if node["content"]["terminal"] == terminal {
+                    f(space, node);
                 }
             });
         }
     }
+}
+
+/// The ids of every block of `doc` showing terminal `terminal`, in the
+/// doc's order: its Herdr app panes.
+pub(super) fn panes_of(doc: &Value, terminal: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    blocks_of(doc, terminal, |_, node| {
+        if let Some(pane) = node["id"].as_str() {
+            found.push(pane.to_string());
+        }
+    });
     found
 }
 
@@ -41,17 +49,11 @@ pub(super) fn pane_of(doc: &Value, terminal: &str) -> Result<String, String> {
 /// `terminal`, one for each block, in the doc's order.
 pub(super) fn spaces_of(doc: &Value, terminal: &str) -> Vec<String> {
     let mut found = Vec::new();
-    for space in doc["spaces"].as_array().into_iter().flatten() {
-        for tab in space["tabs"].as_array().into_iter().flatten() {
-            walk(&tab["root"], &mut |node| {
-                if node["content"]["terminal"] == terminal
-                    && let Some(id) = space["id"].as_str()
-                {
-                    found.push(id.to_string());
-                }
-            });
+    blocks_of(doc, terminal, |space, _| {
+        if let Some(id) = space["id"].as_str() {
+            found.push(id.to_string());
         }
-    }
+    });
     found
 }
 

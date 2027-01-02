@@ -224,6 +224,41 @@ pub(crate) fn attach_on(
     exit
 }
 
+/// Applies the frames `reader` has decoded, handing output to `tty`:
+/// `Ok(Some(exit))` for an `End`, `Ok(None)` when none is left, `Err(())`
+/// when a frame can't be decoded.
+fn drain_frames(
+    reader: &mut Reader,
+    restore: &mut Restore,
+    tty: RawFd,
+    want: Want,
+) -> Result<Option<Exit>, ()> {
+    loop {
+        match reader.decoded() {
+            Ok(Some(Message::Undo(undo))) => restore.undo = undo,
+            Ok(Some(Message::Output(o))) => write_blocking(tty, &o),
+            Ok(Some(Message::End(z))) => {
+                restore.end(z.cut);
+                return Ok(Some(ended(want, &z)));
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => return Ok(None),
+            Err(()) => return Err(()),
+        }
+    }
+}
+
+/// Ends the attach as a stop signal has: keeping any latest undo the daemon
+/// sent, closing the socket, and restoring the terminal as stopped.
+fn stopped_by_signal(reader: &mut Reader, restore: &mut Restore, mut stream: UnixStream) -> Exit {
+    if let Some(undo) = reader.latest_undo(&mut stream) {
+        restore.undo = undo;
+    }
+    drop(stream);
+    restore.stopped();
+    Exit::signalled()
+}
+
 fn attach_with(
     mut stream: UnixStream,
     tty: RawFd,
@@ -294,12 +329,7 @@ fn attach_with(
         }
         Answer::Signalled => {
             // `a` and `u` may have come all the same
-            if let Some(undo) = reader.latest_undo(&mut stream) {
-                restore.undo = undo;
-            }
-            drop(stream);
-            restore.stopped();
-            return Exit::signalled();
+            return stopped_by_signal(&mut reader, &mut restore, stream);
         }
     };
     let gone = |restore: &Restore| {
@@ -318,18 +348,10 @@ fn attach_with(
     }
     loop {
         // what came with the answer, or in the last read
-        loop {
-            match reader.decoded() {
-                Ok(Some(Message::Undo(undo))) => restore.undo = undo,
-                Ok(Some(Message::Output(o))) => write_blocking(tty, &o),
-                Ok(Some(Message::End(z))) => {
-                    restore.end(z.cut);
-                    return ended(want, &z);
-                }
-                Ok(Some(_)) => {}
-                Ok(None) => break,
-                Err(()) => return gone(&restore),
-            }
+        match drain_frames(&mut reader, &mut restore, tty, want) {
+            Ok(Some(exit)) => return exit,
+            Ok(None) => {}
+            Err(()) => return gone(&restore),
         }
         // the socket, the signals, and under `relay` the terminal
         let mut fds = [libc::pollfd {
@@ -380,12 +402,7 @@ fn attach_with(
         {
             let fired = s.drain().unwrap_or_default();
             if stopping(fired) {
-                if let Some(undo) = reader.latest_undo(&mut stream) {
-                    restore.undo = undo;
-                }
-                drop(stream);
-                restore.stopped();
-                return Exit::signalled();
+                return stopped_by_signal(&mut reader, &mut restore, stream);
             }
             if fired.contains(libc::SIGWINCH)
                 && let Some(now) = changed_size(tty, &mut size)
@@ -396,16 +413,8 @@ fn attach_with(
         }
         if fds[0].revents != 0 && reader.read_more(&mut stream).is_err() {
             // the daemon's last frames, if it said any before it went
-            while let Ok(Some(m)) = reader.decoded() {
-                match m {
-                    Message::Undo(undo) => restore.undo = undo,
-                    Message::Output(o) => write_blocking(tty, &o),
-                    Message::End(z) => {
-                        restore.end(z.cut);
-                        return ended(want, &z);
-                    }
-                    _ => {}
-                }
+            if let Ok(Some(exit)) = drain_frames(&mut reader, &mut restore, tty, want) {
+                return exit;
             }
             return gone(&restore);
         }

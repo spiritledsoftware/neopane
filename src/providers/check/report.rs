@@ -19,53 +19,13 @@ use crate::providers::rex::find::{BLOCK_VAR, Verdict as RexVerdict};
 use crate::providers::tern::check::TernReport;
 use crate::providers::tmux::check::TmuxReport;
 use crate::providers::zellij::check::ZellijReport;
+use crate::providers::{Role, tables};
 use crate::util::seconds;
 
 /// The widest line shown without `--full`, in columns.
 const MAX_COLUMNS: usize = 100;
 /// The most of the config's printed lines shown without `--full`.
 const MAX_PRINTED: usize = 20;
-
-/// What a table is in the choice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Role {
-    Whole,
-    Terminal,
-    Layout,
-}
-
-impl Role {
-    fn name(self) -> &'static str {
-        match self {
-            Role::Whole => "whole",
-            Role::Terminal => "terminal",
-            Role::Layout => "layout",
-        }
-    }
-
-    /// The capabilities it gives.
-    fn uses(self, c: Capability) -> bool {
-        match self {
-            Role::Whole => true,
-            Role::Terminal => c.is_terminal(),
-            Role::Layout => c.is_layout(),
-        }
-    }
-
-    /// Whether its table lists capability `cap`: one it gives, a one-step
-    /// one on a terminal side (absent from a pair), or one ignored.
-    fn lists(self, cap: Capability, ignored: bool) -> bool {
-        self.uses(cap) || (self == Role::Terminal && cap.is_one_step()) || ignored
-    }
-
-    fn gives_layout(self) -> bool {
-        self != Role::Terminal
-    }
-
-    fn gives_terminals(self) -> bool {
-        self != Role::Layout
-    }
-}
 
 /// What a pair is: both sides, or one alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,20 +99,6 @@ impl LiveLayout {
             LiveLayout::ReportLayout => "yes: report_layout (read after each act)",
             LiveLayout::No => "no: each pane is its own layout area",
         }
-    }
-}
-
-/// The tables in use, each with its role.
-fn tables(choice: &Choice) -> Vec<(&Provider, Role)> {
-    match choice {
-        Choice::Whole(p) => vec![(p, Role::Whole)],
-        Choice::Pair(pair) => pair
-            .terminal
-            .iter()
-            .map(|t| (t, Role::Terminal))
-            .chain(pair.layout.iter().map(|l| (l, Role::Layout)))
-            .collect(),
-        Choice::None | Choice::Builtin(_) => Vec::new(),
     }
 }
 

@@ -179,13 +179,13 @@ pub(super) fn decode_reply(bytes: &[u8]) -> Result<Reply, String> {
         match (field, wire) {
             (1, WIRE_LEN) => reply = Reply::Welcome(decode_welcome(r.bytes()?)?),
             (7, WIRE_LEN) => {
-                let (pane, error) = decode_failed(r.bytes()?)?;
+                let (pane, error) = decode_id_error(r.bytes()?)?;
                 reply = Reply::Failed { pane, error };
             }
             (11, WIRE_LEN) => reply = Reply::Inspect(decode_inspect(r.bytes()?)?),
             (12, WIRE_LEN) => reply = Reply::Process(decode_process(r.bytes()?)?),
             (15, WIRE_LEN) => {
-                let (id, error) = decode_error(r.bytes()?)?;
+                let (id, error) = decode_id_error(r.bytes()?)?;
                 reply = Reply::Error { id, error };
             }
             (16, WIRE_LEN) => reply = Reply::Event(decode_event(r.bytes()?)?),
@@ -215,18 +215,20 @@ fn decode_welcome(bytes: &[u8]) -> Result<Welcome, String> {
     Ok(out)
 }
 
-fn decode_failed(bytes: &[u8]) -> Result<(u64, String), String> {
+/// Decodes `Failed` (field 7) and `Error` (field 15) alike: an id or pane
+/// varint and an error string.
+fn decode_id_error(bytes: &[u8]) -> Result<(u64, String), String> {
     let mut r = Reader::new(bytes);
-    let (mut pane, mut error) = (0, String::new());
+    let (mut id, mut error) = (0, String::new());
     while !r.eof() {
         let (field, wire) = r.tag()?;
         match (field, wire) {
-            (1, WIRE_VARINT) => pane = r.varint()?,
+            (1, WIRE_VARINT) => id = r.varint()?,
             (2, WIRE_LEN) => error = r.string()?,
             _ => r.skip(wire)?,
         }
     }
-    Ok((pane, error))
+    Ok((id, error))
 }
 
 fn decode_inspect(bytes: &[u8]) -> Result<Inspect, String> {
@@ -308,20 +310,6 @@ fn decode_proc_pid(bytes: &[u8]) -> Result<u32, String> {
         }
     }
     Ok(pid)
-}
-
-fn decode_error(bytes: &[u8]) -> Result<(u64, String), String> {
-    let mut r = Reader::new(bytes);
-    let (mut id, mut error) = (0, String::new());
-    while !r.eof() {
-        let (field, wire) = r.tag()?;
-        match (field, wire) {
-            (1, WIRE_VARINT) => id = r.varint()?,
-            (2, WIRE_LEN) => error = r.string()?,
-            _ => r.skip(wire)?,
-        }
-    }
-    Ok((id, error))
 }
 
 fn decode_layout_swapped(bytes: &[u8]) -> Result<LayoutSwapped, String> {

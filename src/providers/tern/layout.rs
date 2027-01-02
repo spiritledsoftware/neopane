@@ -12,8 +12,8 @@
 //! - Per-pane chrome in cells is solved by least squares on the active
 //!   unzoomed tab's measured panes (`exited.is_none() && width > 0 &&
 //!   height > 0 && cols > 0 && rows > 0`) when shares along an axis differ
-//!   by at least [`SPREAD`], clamped to `[0, MAX_CHROME]` (`12` cols, `8`
-//!   rows), else `[0, 0, 0, 0]`.
+//!   by at least [`measure::SPREAD`](crate::providers::measure::SPREAD),
+//!   clamped to `[0, MAX_CHROME]` (`12` cols, `8` rows), else `[0, 0, 0, 0]`.
 
 use std::time::Duration;
 
@@ -26,12 +26,10 @@ use super::structure::{
     active_focus, layout_node, parse_structure, tab_focused_leaf, tab_pips, tab_sheets,
 };
 use crate::providers::builtin::Given;
+use crate::providers::measure::{least_squares, line_extent};
 
 /// Budget for `report_layout`, of its 1 s capability timeout.
 const LAYOUT_TIME: Duration = Duration::from_millis(900);
-
-/// Minimum share spread across measured panes for chrome least-squares fit.
-const SPREAD: f64 = 0.25;
 
 /// Sanity bounds for solved per-pane chrome in cells (cols, rows).
 const MAX_CHROME: [f64; 2] = [12.0, 8.0];
@@ -86,7 +84,15 @@ pub(super) fn measure_window(structure: &Value, panes: &[PaneInfo]) -> Measure {
     } else {
         solve_chrome(&rects, panes)
     };
-    let extent = [0, 1].map(|axis| line_extent(&rects, panes, axis, chrome[axis]));
+    let extent = [0, 1].map(|axis| {
+        line_extent(
+            &rects,
+            |&(_, rect)| rect,
+            axis,
+            |&(id, _)| measured_cells(id, panes).map(|c| c[axis]),
+            chrome[axis],
+        )
+    });
     Measure { chrome, extent }
 }
 
@@ -200,74 +206,11 @@ fn solve_chrome(rects: &[(u64, [f64; 4])], panes: &[PaneInfo]) -> [u32; 2] {
                 Some((rect[2 + axis], f64::from(cells)))
             })
             .collect();
-        solve_axis(&points)
+        least_squares(&points)
             .filter(|&(outer, chrome)| outer > 0.0 && (0.0..=MAX_CHROME[axis]).contains(&chrome))
             .map(|(_, chrome)| chrome.round() as u32)
             .unwrap_or(0)
     })
-}
-
-/// Fits `cells = share * outer - chrome` by least squares. Returns
-/// `(outer, chrome)` when at least 2 points span `>= SPREAD`.
-fn solve_axis(points: &[(f64, f64)]) -> Option<(f64, f64)> {
-    if points.len() < 2 {
-        return None;
-    }
-    let min_s = points.iter().map(|(s, _)| *s).fold(f64::INFINITY, f64::min);
-    let max_s = points
-        .iter()
-        .map(|(s, _)| *s)
-        .fold(f64::NEG_INFINITY, f64::max);
-    if max_s - min_s < SPREAD {
-        return None;
-    }
-    let n = points.len() as f64;
-    let mean_s = points.iter().map(|(s, _)| s).sum::<f64>() / n;
-    let mean_c = points.iter().map(|(_, c)| c).sum::<f64>() / n;
-    let (mut cov, mut var) = (0.0, 0.0);
-    for &(s, c) in points {
-        cov += (s - mean_s) * (c - mean_c);
-        var += (s - mean_s).powi(2);
-    }
-    if var <= 0.0 {
-        return None;
-    }
-    let outer = cov / var;
-    let chrome = outer * mean_s - mean_c;
-    Some((outer, chrome))
-}
-
-/// Tab outer extent along `axis` via a line across `rects` through the
-/// midpoint of some pane, crossing the fewest all-measured panes.
-fn line_extent(
-    rects: &[(u64, [f64; 4])],
-    panes: &[PaneInfo],
-    axis: usize,
-    chrome: u32,
-) -> Option<f64> {
-    let across = 1 - axis;
-    let mut best: Option<(usize, f64)> = None;
-    for &(_, rect) in rects {
-        let line = rect[across] + rect[2 + across] * 0.5;
-        let crossed: Vec<u64> = rects
-            .iter()
-            .filter(|&&(_, r)| r[across] <= line && line < r[across] + r[2 + across])
-            .map(|&(id, _)| id)
-            .collect();
-        if crossed.is_empty() {
-            continue;
-        }
-        let sum: Option<f64> = crossed
-            .iter()
-            .map(|&id| measured_cells(id, panes).map(|c| f64::from(c[axis]) + f64::from(chrome)))
-            .sum();
-        if let Some(sum) = sum
-            && best.is_none_or(|(n, _)| crossed.len() < n)
-        {
-            best = Some((crossed.len(), sum));
-        }
-    }
-    best.map(|(_, sum)| sum)
 }
 
 #[cfg(test)]

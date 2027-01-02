@@ -11,13 +11,13 @@
 mod support;
 
 use std::ffi::OsStr;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use neopane::name::NAME;
 use serde_json::Value;
-use support::{TmuxServer, exe, have_tmux, scratch, text, without_provider_vars};
+use support::{TmuxServer, exe, have_tmux, json, open_pty, scratch, without_provider_vars};
 
 /// A config that prints what `<name>.inside.tmux` says, then returns
 /// `<name>.default(attach)`.
@@ -76,27 +76,9 @@ fn config_var(file: &Path) -> (String, &OsStr) {
     )
 }
 
-fn json(out: &Output) -> Value {
-    serde_json::from_slice(&out.stdout)
-        .unwrap_or_else(|e| panic!("{e}: {}{}", text(&out.stdout), text(&out.stderr)))
-}
-
 /// A pseudo-terminal of no tmux server: its slave's end and path.
 fn pty() -> (OwnedFd, OwnedFd, String) {
-    let (mut master, mut slave) = (-1, -1);
-    // SAFETY: valid out-pointers; no name, termios or size.
-    let rc = unsafe {
-        libc::openpty(
-            &mut master,
-            &mut slave,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    };
-    assert_eq!(0, rc);
-    // SAFETY: openpty made both, and they are ours alone.
-    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+    let (master, slave) = open_pty(None);
     let mut name = [0u8; 256];
     // SAFETY: `name` is valid for its length.
     assert_eq!(0, unsafe {

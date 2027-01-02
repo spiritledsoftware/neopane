@@ -144,17 +144,15 @@ fn status_shows_unsaved_files_the_directory_and_terminals_and_kill_keeps_them_in
     remote_expr(&sock, changed).expect("Neovim answers");
     let status = || under(&tmp, &["status", "--json"]);
     // told at its next SafeState
-    let due = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let work = loop {
-        let work = json(&status());
-        let told = work["terminals"].as_array().is_some_and(|t| !t.is_empty())
-            && work["unsaved"].as_array().is_some_and(|u| !u.is_empty())
-            && work["dir"] == real.join("sub").to_str().unwrap();
-        if told || std::time::Instant::now() > due {
-            break work;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    };
+    let work = until_within(
+        std::time::Duration::from_secs(10),
+        |work: &serde_json::Value| {
+            work["terminals"].as_array().is_some_and(|t| !t.is_empty())
+                && work["unsaved"].as_array().is_some_and(|u| !u.is_empty())
+                && work["dir"] == real.join("sub").to_str().unwrap()
+        },
+        || json(&status()),
+    );
     assert_eq!(
         work["unsaved"],
         serde_json::json!([real.join("f.txt").to_str().unwrap()])
@@ -200,14 +198,14 @@ fn remote_send(sock: &Path, keys: &str) {
 
 /// Waits up to 20 s for `file` to hold something, and gives it.
 fn until_file(file: &Path) -> Option<String> {
-    let due = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    loop {
-        match std::fs::read_to_string(file) {
-            Ok(s) if !s.is_empty() => return Some(s.trim().to_string()),
-            _ if std::time::Instant::now() > due => return None,
-            _ => std::thread::sleep(std::time::Duration::from_millis(100)),
-        }
-    }
+    until_within(
+        std::time::Duration::from_secs(20),
+        |s: &Option<String>| s.is_some(),
+        || match std::fs::read_to_string(file) {
+            Ok(s) if !s.is_empty() => Some(s.trim().to_string()),
+            _ => None,
+        },
+    )
 }
 
 /// `git` with no config of the user's, in `repo`.
@@ -434,15 +432,8 @@ fn detached(tmpdir: &Path, cwd: &Path, args: &[&str]) -> Output {
 }
 
 /// Waits up to 10 s for `done`.
-fn within_10s(mut done: impl FnMut() -> bool) -> bool {
-    let due = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while std::time::Instant::now() < due {
-        if done() {
-            return true;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    false
+fn within_10s(done: impl FnMut() -> bool) -> bool {
+    until_within(std::time::Duration::from_secs(10), |b: &bool| *b, done)
 }
 
 /// What `drawn` shows so far, lossily.

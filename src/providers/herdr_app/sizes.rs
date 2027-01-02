@@ -39,7 +39,7 @@ use super::layout::{measure_window, weight};
 use super::window::Window;
 use super::{Failure, act, methods, needs, refused, window_of};
 use crate::config::Capability;
-use crate::providers::builtin::Given;
+use crate::providers::builtin::{Direction, Given};
 
 /// What `resize` has, of its 2 s.
 const RESIZE_TIME: Duration = Duration::from_millis(1500);
@@ -50,11 +50,6 @@ const WEIGHT_SCALE: f64 = 1e6;
 /// `resize`: sets the weights that give `TERMINAL` `SIZE` cells beside
 /// `ORIGIN`.
 pub(super) fn resize(given: &Given) -> Result<(), Failure> {
-    resize_within(given, RESIZE_TIME)
-}
-
-/// `resize`, its requests having `time`.
-fn resize_within(given: &Given, time: Duration) -> Result<(), Failure> {
     let terminal = given.text("terminal")?;
     let origin = given.text("origin")?;
     let axis = Axis::of(given)?;
@@ -66,7 +61,7 @@ fn resize_within(given: &Given, time: Duration) -> Result<(), Failure> {
     }
     // found first: no herdr-app costs no request of the core
     let window = window_of(given)?;
-    let mut core = Core::of(given, time)?;
+    let mut core = Core::of(given, RESIZE_TIME)?;
     needs(&core, methods(Capability::Resize), || Ok(window.clone()))?;
 
     let doc = core.doc()?;
@@ -167,14 +162,9 @@ enum Axis {
 impl Axis {
     /// `DIRECTION`'s: left and right are side by side.
     fn of(given: &Given) -> Result<Axis, String> {
-        let direction = given.var("direction").unwrap_or_default();
-        match direction.as_slice() {
-            b"left" | b"right" => Ok(Axis::Row),
-            b"up" | b"down" => Ok(Axis::Column),
-            other => Err(format!(
-                "DIRECTION {:?} isn't left, right, up or down",
-                String::from_utf8_lossy(other)
-            )),
+        match given.direction()? {
+            Direction::Left | Direction::Right => Ok(Axis::Row),
+            Direction::Up | Direction::Down => Ok(Axis::Column),
         }
     }
 

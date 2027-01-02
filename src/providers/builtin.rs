@@ -94,6 +94,41 @@ fn unsupported(why: &str) -> u8 {
     UNSUPPORTED
 }
 
+/// A `DIRECTION` input: which way left, right, up or down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Direction {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+impl Direction {
+    /// Parses `raw`, the value `DIRECTION` is given, or why it isn't one.
+    pub(crate) fn parse(raw: &[u8]) -> Result<Direction, String> {
+        match raw {
+            b"left" => Ok(Direction::Left),
+            b"right" => Ok(Direction::Right),
+            b"up" => Ok(Direction::Up),
+            b"down" => Ok(Direction::Down),
+            other => Err(format!(
+                "DIRECTION {:?} isn't left, right, up or down",
+                String::from_utf8_lossy(other)
+            )),
+        }
+    }
+
+    /// Its name, as `DIRECTION` gives it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Direction::Left => "left",
+            Direction::Right => "right",
+            Direction::Up => "up",
+            Direction::Down => "down",
+        }
+    }
+}
+
 /// What a built-in command is given: its environment, the choosing
 /// attach's with the act's `<NAME>_*` variables.
 pub(crate) struct Given {
@@ -174,6 +209,21 @@ impl Given {
             .ok()
             .filter(|&n: &u32| n >= 1)
             .ok_or_else(|| format!("{} isn't a count of cells", name.to_ascii_uppercase()))
+    }
+
+    /// Input `DIRECTION`, one of left, right, up or down; or why not.
+    pub(crate) fn direction(&self) -> Result<Direction, String> {
+        Direction::parse(&self.var("direction").unwrap_or_default())
+    }
+
+    /// Input `COUNT`, from 1 to 20; or why not.
+    pub(crate) fn count(&self) -> Result<u32, String> {
+        let count = self.var("count").unwrap_or_default();
+        std::str::from_utf8(&count)
+            .ok()
+            .and_then(|c| c.parse::<u32>().ok())
+            .filter(|c| (1..=20).contains(c))
+            .ok_or_else(|| format!("COUNT {:?} isn't 1 to 20", String::from_utf8_lossy(&count)))
     }
 
     /// `RATIO`, a share strictly between 0 and 1, if set; or why it isn't

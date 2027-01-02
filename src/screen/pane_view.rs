@@ -132,6 +132,18 @@ impl Rect {
     }
 }
 
+/// Where a frame's tabline and message grid sit.
+struct FrameArea {
+    /// Rows over the window's grid: grid row i shows at terminal row top + i.
+    top: u32,
+    /// The message grid's total rows.
+    msg_total: u32,
+    /// The message grid's rows that show, from the bottom.
+    msg_n: u32,
+    msg_id: Option<u32>,
+    msg_top: u32,
+}
+
 /// Widest row floats are drawn into.
 const MAX_COLS: usize = 1024;
 /// Tallest terminal a floating pane draws into.
@@ -211,25 +223,14 @@ impl PaneView {
         if id != self.drawn_grid || size != self.drawn_size {
             self.full = true;
         }
-        // rows over the window's grid: grid row i shows at terminal row top + i
-        let top: u32 = if opts.tabline.is_some() {
-            1.min(self.rows)
-        } else {
-            0
-        };
-        if top != self.drawn_tabline {
-            self.full = true;
-        }
-
-        // the message grid's rows that show, from the bottom
-        let msg_total = if focused { grids.msg_rows() } else { 0 };
-        let msg_n = msg_total.min(self.rows);
-        let msg_id: Option<u32> = if msg_n > 0 {
-            grids.msg_grid.filter(|i| grids.grids.contains_key(i))
-        } else {
-            None
-        };
-        let msg_top = self.rows - msg_n;
+        let area = self.lay_out(grids, focused, &opts);
+        let (top, msg_total, msg_n, msg_id, msg_top) = (
+            area.top,
+            area.msg_total,
+            area.msg_n,
+            area.msg_id,
+            area.msg_top,
+        );
         let grid_rows = size[1].min(msg_top.saturating_sub(top));
 
         let mut rects = if gid.is_some() {
@@ -246,7 +247,7 @@ impl PaneView {
                 r.row -= top as i32;
             }
         }
-        let floats_moved = !same_rects(&rects, self.drawn_floats());
+        let floats_moved = rects.as_slice() != self.drawn_floats();
         let mut floats_changed = floats_moved;
         for r in &rects {
             let f = grids.get(r.grid).unwrap();
@@ -271,12 +272,8 @@ impl PaneView {
                 Some(gr) => gr.dirty.count() > 0 || gr.scrolls_len > 0,
                 None => false,
             };
-        let msg_changed = match msg_id.and_then(|i| grids.get(i)) {
-            Some(m) => m.dirty.count() > 0 || msg_n != self.drawn_msg,
-            None => msg_n != self.drawn_msg,
-        };
-        let mut tabline_changed = top > 0
-            && (self.full || opts.tabline_dirty || opts.tabline_col != self.drawn_tabline_col);
+        let msg_changed = self.msg_changed(grids, msg_id, msg_n);
+        let mut tabline_changed = self.tabline_needs_draw(top, &opts);
         if !self.full
             && !grid_changed
             && !msg_changed
@@ -353,8 +350,7 @@ impl PaneView {
             }
         }
         if tabline_changed && let Some(row) = opts.tabline {
-            let cut = &row[..row.len().min(self.cols as usize)];
-            render::draw_row(cut, &grids.style, 0, self.cols, w, &mut current);
+            self.draw_tabline(row, grids, w, &mut current);
         }
         if let Some(gid) = gid {
             {
@@ -384,31 +380,13 @@ impl PaneView {
         if let Some(mid) = msg_id
             && (self.full || msg_changed)
         {
-            let m = &grids.grids[&mid];
-            for i in 0..msg_n {
-                let src = msg_total - msg_n + i;
-                render::draw_row(
-                    m.row(src),
-                    &grids.style,
-                    msg_top + i,
-                    self.cols,
-                    w,
-                    &mut current,
-                );
-            }
+            self.draw_messages(grids, mid, &area, w, &mut current);
         }
         render::end(&grids.style, cur, w);
 
-        self.full = false;
+        self.record(grids, &opts, cur, &rects, top, msg_n);
         self.drawn_grid = id;
         self.drawn_size = size;
-        self.drawn_msg = msg_n;
-        self.drawn_tabline = top;
-        self.drawn_tabline_col = opts.tabline_col;
-        self.drawn_cursor = cur;
-        self.drawn_cursor_mode = grids.style.cursor_mode();
-        self.drawn_floats[0..rects.len()].copy_from_slice(&rects);
-        self.drawn_floats_len = rects.len() as u8;
         true
     }
 
@@ -438,22 +416,14 @@ impl PaneView {
         {
             self.full = true;
         }
-        let top: u32 = if opts.tabline.is_some() {
-            1.min(self.rows)
-        } else {
-            0
-        };
-        if top != self.drawn_tabline {
-            self.full = true;
-        }
-        let msg_total = if focused { grids.msg_rows() } else { 0 };
-        let msg_n = msg_total.min(self.rows);
-        let msg_id: Option<u32> = if msg_n > 0 {
-            grids.msg_grid.filter(|i| grids.grids.contains_key(i))
-        } else {
-            None
-        };
-        let msg_top = self.rows - msg_n;
+        let area = self.lay_out(grids, focused, &opts);
+        let (top, msg_total, msg_n, msg_id, msg_top) = (
+            area.top,
+            area.msg_total,
+            area.msg_n,
+            area.msg_id,
+            area.msg_top,
+        );
         let area_rows = msg_top.saturating_sub(top);
 
         // the floats over each window, then the screen's, in the window area
@@ -482,7 +452,7 @@ impl PaneView {
                 r.row -= top as i32;
             }
         }
-        let floats_moved = !same_rects(&rects, self.drawn_floats());
+        let floats_moved = rects.as_slice() != self.drawn_floats();
 
         // the window area's rows to draw
         let mut dirty = DirtyRows::default();
@@ -547,16 +517,10 @@ impl PaneView {
                 }
             }
         }
-        let msg_changed = match msg_id.and_then(|i| grids.get(i)) {
-            Some(m) => m.dirty.count() > 0 || msg_n != self.drawn_msg,
-            None => msg_n != self.drawn_msg,
-        };
+        let msg_changed = self.msg_changed(grids, msg_id, msg_n);
         let old_msg_top = self.rows - self.drawn_msg.min(self.rows);
-        let tabline_changed = top > 0
-            && (self.full
-                || opts.tabline_dirty
-                || opts.tabline_col != self.drawn_tabline_col
-                || old_msg_top.min(msg_top) < top);
+        let tabline_changed =
+            self.tabline_needs_draw(top, &opts) || (top > 0 && old_msg_top.min(msg_top) < top);
         let cur = self.laid_out_cursor(grids, &wins, &rects, top, area_rows, msg_total, msg_n);
         if !self.full
             && dirty.count() == 0
@@ -574,8 +538,7 @@ impl PaneView {
             w.extend_from_slice(b"\x1b[2J");
         }
         if tabline_changed && let Some(row) = opts.tabline {
-            let cut = &row[..row.len().min(self.cols as usize)];
-            render::draw_row(cut, &grids.style, 0, self.cols, w, &mut current);
+            self.draw_tabline(row, grids, w, &mut current);
         }
         {
             let cols = self.cols.min(MAX_COLS as u32);
@@ -634,18 +597,7 @@ impl PaneView {
         if let Some(mid) = msg_id
             && (self.full || msg_changed)
         {
-            let m = &grids.grids[&mid];
-            for i in 0..msg_n {
-                let src = msg_total - msg_n + i;
-                render::draw_row(
-                    m.row(src),
-                    &grids.style,
-                    msg_top + i,
-                    self.cols,
-                    w,
-                    &mut current,
-                );
-            }
+            self.draw_messages(grids, mid, &area, w, &mut current);
         }
         render::end(&grids.style, cur, w);
         for s in &wins {
@@ -657,19 +609,112 @@ impl PaneView {
             }
         }
 
-        self.full = false;
+        self.record(grids, &opts, cur, &rects, top, msg_n);
         self.drawn_grid = LAID_OUT_GRID;
         self.drawn_size = [0, 0];
+        self.drawn_wins = wins;
+        self.drawn_separators = laid.separators.to_vec();
+        true
+    }
+
+    /// Lays out the tabline row and the message grid's rows for a frame of
+    /// the `focused` pane with `opts`, drawing everything when the tabline
+    /// moved.
+    fn lay_out(&mut self, grids: &Grids, focused: bool, opts: &Opts<'_>) -> FrameArea {
+        let top: u32 = if opts.tabline.is_some() {
+            1.min(self.rows)
+        } else {
+            0
+        };
+        if top != self.drawn_tabline {
+            self.full = true;
+        }
+        let msg_total = if focused { grids.msg_rows() } else { 0 };
+        let msg_n = msg_total.min(self.rows);
+        let msg_id: Option<u32> = if msg_n > 0 {
+            grids.msg_grid.filter(|i| grids.grids.contains_key(i))
+        } else {
+            None
+        };
+        let msg_top = self.rows - msg_n;
+        FrameArea {
+            top,
+            msg_total,
+            msg_n,
+            msg_id,
+            msg_top,
+        }
+    }
+
+    /// Whether the message grid changed since the last frame.
+    fn msg_changed(&self, grids: &Grids, msg_id: Option<u32>, msg_n: u32) -> bool {
+        match msg_id.and_then(|i| grids.get(i)) {
+            Some(m) => m.dirty.count() > 0 || msg_n != self.drawn_msg,
+            None => msg_n != self.drawn_msg,
+        }
+    }
+
+    /// Whether the tabline row needs drawing: one is there, and the frame is
+    /// full, the tabline dirty or the column moved.
+    fn tabline_needs_draw(&self, top: u32, opts: &Opts<'_>) -> bool {
+        top > 0 && (self.full || opts.tabline_dirty || opts.tabline_col != self.drawn_tabline_col)
+    }
+
+    /// Draws `row` as the pane's tabline at terminal row 0.
+    fn draw_tabline(
+        &self,
+        row: &[Cell],
+        grids: &Grids,
+        w: &mut Vec<u8>,
+        current: &mut Option<u32>,
+    ) {
+        let cut = &row[..row.len().min(self.cols as usize)];
+        render::draw_row(cut, &grids.style, 0, self.cols, w, current);
+    }
+
+    /// Draws the message grid `msg_id`'s shown rows, from `area`'s top
+    /// down.
+    fn draw_messages(
+        &self,
+        grids: &Grids,
+        msg_id: u32,
+        area: &FrameArea,
+        w: &mut Vec<u8>,
+        current: &mut Option<u32>,
+    ) {
+        let m = &grids.grids[&msg_id];
+        for i in 0..area.msg_n {
+            let src = area.msg_total - area.msg_n + i;
+            render::draw_row(
+                m.row(src),
+                &grids.style,
+                area.msg_top + i,
+                self.cols,
+                w,
+                current,
+            );
+        }
+    }
+
+    /// Records what the frame drew of the tabline, messages, cursor and
+    /// floats.
+    fn record(
+        &mut self,
+        grids: &Grids,
+        opts: &Opts<'_>,
+        cur: Option<render::Cursor>,
+        rects: &[Rect],
+        top: u32,
+        msg_n: u32,
+    ) {
+        self.full = false;
         self.drawn_msg = msg_n;
         self.drawn_tabline = top;
         self.drawn_tabline_col = opts.tabline_col;
         self.drawn_cursor = cur;
         self.drawn_cursor_mode = grids.style.cursor_mode();
-        self.drawn_floats[0..rects.len()].copy_from_slice(&rects);
+        self.drawn_floats[0..rects.len()].copy_from_slice(rects);
         self.drawn_floats_len = rects.len() as u8;
-        self.drawn_wins = wins;
-        self.drawn_separators = laid.separators.to_vec();
-        true
     }
 
     /// Where the cursor shows among a pane layout's windows, floats and messages.
@@ -692,14 +737,9 @@ impl PaneView {
                 }
             })
         };
-        for r in rects {
-            if grids.cursor_grid == r.grid {
-                let f = grids.get(r.grid).unwrap();
-                return at(
-                    r.row as i64 + f.cursor_row as i64,
-                    r.col as i64 + f.cursor_col as i64,
-                );
-            }
+        if let Some(r) = float_at(grids, rects) {
+            let f = grids.get(r.grid).unwrap();
+            return cursor_on(r, f, top, area_rows, self.cols);
         }
         for s in wins {
             if grids.cursor_grid != s.grid {
@@ -713,17 +753,33 @@ impl PaneView {
             }
             return at(i64::from(s.row + shown), i64::from(s.col + g.cursor_col));
         }
+        if msg_n == 0 {
+            return None;
+        }
         let m = grids.get(grids.msg_grid?)?;
-        if Some(grids.cursor_grid) != grids.msg_grid || msg_n == 0 {
+        self.message_cursor(grids, m, msg_total, msg_n)
+    }
+
+    /// Where the cursor shows on the message grid `msg`, showing its last
+    /// `msg_n` of `msg_total` rows: None if the cursor is elsewhere or
+    /// outside them.
+    fn message_cursor(
+        &self,
+        grids: &Grids,
+        msg: &Grid,
+        msg_total: u32,
+        msg_n: u32,
+    ) -> Option<render::Cursor> {
+        if Some(grids.cursor_grid) != grids.msg_grid {
             return None;
         }
         let first = msg_total - msg_n;
-        if m.cursor_row < first || m.cursor_row >= msg_total || m.cursor_col >= self.cols {
+        if msg.cursor_row < first || msg.cursor_row >= msg_total || msg.cursor_col >= self.cols {
             return None;
         }
         Some(render::Cursor {
-            row: self.rows - msg_n + (m.cursor_row - first),
-            col: m.cursor_col,
+            row: self.rows - msg_n + (msg.cursor_row - first),
+            col: msg.cursor_col,
         })
     }
 
@@ -842,7 +898,7 @@ impl PaneView {
             r.row -= origin[0];
             r.col -= origin[1];
         }
-        if !same_rects(&rects, self.drawn_floats()) {
+        if rects.as_slice() != self.drawn_floats() {
             self.full = true;
         }
 
@@ -865,7 +921,8 @@ impl PaneView {
                 }
             }
         }
-        let cur = float_cursor(grids, &rects, rows, self.cols);
+        let cur = float_at(grids, &rects)
+            .and_then(|r| cursor_on(r, grids.get(r.grid).unwrap(), 0, rows, self.cols));
         if !self.full && dirty.count() == 0 && self.cursor_unchanged(cur, &grids.style) {
             return false;
         }
@@ -946,19 +1003,9 @@ impl PaneView {
         msg_n: u32,
         rects: &[Rect],
     ) -> Option<render::Cursor> {
-        for r in rects {
-            if grids.cursor_grid == r.grid {
-                let f = grids.get(r.grid).unwrap();
-                let row = r.row as i64 + f.cursor_row as i64;
-                let col = r.col as i64 + f.cursor_col as i64;
-                if row < 0 || row >= grid_rows as i64 || col < 0 || col >= self.cols as i64 {
-                    return None;
-                }
-                return Some(render::Cursor {
-                    row: (top as i64 + row) as u32,
-                    col: col as u32,
-                });
-            }
+        if let Some(r) = float_at(grids, rects) {
+            let f = grids.get(r.grid).unwrap();
+            return cursor_on(r, f, top, grid_rows, self.cols);
         }
         if let Some(gr) = g
             && grids.cursor_grid == id
@@ -971,18 +1018,7 @@ impl PaneView {
             }
             return None;
         }
-        let m = msg?;
-        if Some(grids.cursor_grid) != grids.msg_grid {
-            return None;
-        }
-        let first = msg_total - msg_n;
-        if m.cursor_row < first || m.cursor_row >= msg_total || m.cursor_col >= self.cols {
-            return None;
-        }
-        Some(render::Cursor {
-            row: self.rows - msg_n + (m.cursor_row - first),
-            col: m.cursor_col,
-        })
+        self.message_cursor(grids, msg?, msg_total, msg_n)
     }
 }
 
@@ -1079,27 +1115,23 @@ fn fit_into(pos: i32, len: u32, limit: u32) -> i32 {
     pos.clamp(0, (limit - len) as i32)
 }
 
-/// The cursor, if it's on one of the floats and inside the terminal.
-fn float_cursor(grids: &Grids, rects: &[Rect], rows: u32, cols: u32) -> Option<render::Cursor> {
-    for r in rects {
-        if grids.cursor_grid == r.grid {
-            let f = grids.get(r.grid).unwrap();
-            let row = r.row as i64 + f.cursor_row as i64;
-            let col = r.col as i64 + f.cursor_col as i64;
-            if row < 0 || row >= rows as i64 || col < 0 || col >= cols as i64 {
-                return None;
-            }
-            return Some(render::Cursor {
-                row: row as u32,
-                col: col as u32,
-            });
-        }
-    }
-    None
+/// The float rect in `rects` showing `grids.cursor_grid`, if any.
+fn float_at<'a>(grids: &Grids, rects: &'a [Rect]) -> Option<&'a Rect> {
+    rects.iter().find(|r| grids.cursor_grid == r.grid)
 }
 
-fn same_rects(a: &[Rect], b: &[Rect]) -> bool {
-    a == b
+/// Where the cursor shows on float rect `r` of grid `f`, inside `rows` x
+/// `cols` starting at terminal row `top`: None if it falls outside.
+fn cursor_on(r: &Rect, f: &Grid, top: u32, rows: u32, cols: u32) -> Option<render::Cursor> {
+    let row = r.row as i64 + f.cursor_row as i64;
+    let col = r.col as i64 + f.cursor_col as i64;
+    if row < 0 || row >= rows as i64 || col < 0 || col >= cols as i64 {
+        return None;
+    }
+    Some(render::Cursor {
+        row: top + row as u32,
+        col: col as u32,
+    })
 }
 
 fn under_float(s: &Scroll, rects: &[Rect], grid_rows: u32) -> bool {

@@ -4,7 +4,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io;
 
-use super::Result;
+use super::{Input, Result, read_input};
 use crate::name::NAME;
 use crate::nvim::forwarder::Forwarder;
 use crate::nvim::nvim::{Nvim, UiOptions};
@@ -134,18 +134,12 @@ fn drive<S: AsRef<OsStr>>(
         }
 
         if fds[0].revents != 0 {
-            // SAFETY: `buf` is valid for `buf.len()` bytes.
-            let n = unsafe { libc::read(term.fd, buf.as_mut_ptr().cast(), buf.len()) };
-            if n < 0 {
-                if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err(io::Error::other("ReadFailed").into());
-            }
-            if n == 0 {
-                return Ok(());
-            }
-            if !forwarder.feed(&mut nvim, &buf[..n as usize])?.more {
+            let n = match read_input(term.fd, &mut buf)? {
+                Input::Interrupted => continue,
+                Input::Read(0) => return Ok(()),
+                Input::Read(n) => n,
+            };
+            if !forwarder.feed(&mut nvim, &buf[..n])?.more {
                 return Ok(());
             }
         }

@@ -145,13 +145,9 @@ impl Spec {
     /// `find` variables: one-step capabilities come only from a table
     /// returned whole (#93 decision 12).
     pub(crate) fn of(choice: &config::Choice) -> Option<Spec> {
-        let (name, halves, pair) = match choice {
-            config::Choice::Whole(p) => (p.name.clone(), vec![(p, Role::Whole)], false),
-            config::Choice::Pair(pair) => {
-                let t = pair.terminal.iter().map(|t| (t, Role::Terminal));
-                let l = pair.layout.iter().map(|l| (l, Role::Layout));
-                (pair.name.clone(), t.chain(l).collect(), true)
-            }
+        let (name, pair) = match choice {
+            config::Choice::Whole(p) => (p.name.clone(), false),
+            config::Choice::Pair(pair) => (pair.name.clone(), true),
             config::Choice::None | config::Choice::Builtin(_) => return None,
         };
         let mut spec = Spec {
@@ -162,15 +158,10 @@ impl Spec {
             find_vars: Vec::new(),
             pair,
         };
-        for (table, role) in halves {
+        for (table, role) in super::tables(choice) {
             for (cap, command) in &table.capabilities {
-                let used = match role {
-                    Role::Whole => true,
-                    Role::Terminal => cap.is_terminal(),
-                    Role::Layout => cap.is_layout(),
-                };
-                let c = runner_capability(*cap);
-                if used {
+                if role.uses(*cap) {
+                    let c = runner_capability(*cap);
                     spec.commands.push(CapCommand {
                         cap: c,
                         argv: command.argv.clone(),
@@ -179,7 +170,7 @@ impl Spec {
                     });
                 }
             }
-            if role != Role::Terminal {
+            if role.gives_layout() {
                 spec.context_vars = table.context_vars.clone();
                 spec.find_vars = table.find_vars.clone();
             }
@@ -218,14 +209,6 @@ fn runner_capability(cap: config::Capability) -> Capability {
         C::OpenFloat => Capability::OpenFloat,
         C::OpenTabPage => Capability::OpenTabPage,
     }
-}
-
-/// What a table is to the pane provider it is part of.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Role {
-    Whole,
-    Terminal,
-    Layout,
 }
 
 /// The attach timeout of the pane provider the config chose, for its
@@ -278,9 +261,6 @@ enum Events {
     },
 }
 
-/// The time, as the runner sees it: `Instant::now`, but in tests.
-type Clock = Box<dyn Fn() -> Instant>;
-
 pub(crate) struct CommandProvider {
     name: String,
     attach_timeout: Duration,
@@ -292,7 +272,6 @@ pub(crate) struct CommandProvider {
     /// ends; None once it has ended for good, or without one.
     events_run: Option<Events>,
     events_wait: Duration,
-    clock: Clock,
     /// The choosing attach's environment, stripped.
     env: Vec<(Vec<u8>, Vec<u8>)>,
     /// The choosing attach's working directory.
@@ -343,17 +322,6 @@ impl CommandProvider {
         cwd: &[u8],
         exe: Option<&Path>,
     ) -> std::io::Result<CommandProvider> {
-        CommandProvider::with_clock(spec, env, cwd, exe, Box::new(Instant::now))
-    }
-
-    /// The same, its time told by `clock`. `events` starts at once.
-    fn with_clock(
-        spec: Spec,
-        env: &[(Vec<u8>, Vec<u8>)],
-        cwd: &[u8],
-        exe: Option<&Path>,
-        clock: Clock,
-    ) -> std::io::Result<CommandProvider> {
         let inner_loop = Loop::init().map_err(std::io::Error::other)?;
         let mut p = CommandProvider {
             name: spec.name,
@@ -368,7 +336,6 @@ impl CommandProvider {
                 .collect(),
             events_run: None,
             events_wait: EVENTS_FIRST_WAIT,
-            clock,
             env: commands_env(env),
             cwd: PathBuf::from(OsStr::from_bytes(cwd)),
             exe: exe.map(Path::to_path_buf),
@@ -399,7 +366,7 @@ impl CommandProvider {
     fn answer_at_next_ready(&mut self, id: AskId, outcome: Outcome) {
         self.answers_due
             .push(ProviderEvent::Answered { id, outcome });
-        self.arm_timer((self.clock)());
+        self.arm_timer(Instant::now());
     }
 
     /// The outcome of a run of `cap` that ended as `ended`.
@@ -503,7 +470,7 @@ impl CommandProvider {
     fn start_events(&mut self, first: bool) {
         let protocol = self.command(Capability::Events).expect("events").protocol;
         let inputs = Inputs::bare(Capability::Events, protocol);
-        let now = (self.clock)();
+        let now = Instant::now();
         match self.spawn(Capability::Events, inputs) {
             Some(run) => {
                 self.events_run = Some(Events::Running { run, since: now });
@@ -613,7 +580,7 @@ impl CommandProvider {
     /// Reads the runs' pipes, finishes the runs that ended, and ends those
     /// past their time; and tends `events`.
     fn tend(&mut self) {
-        let now = (self.clock)();
+        let now = Instant::now();
         self.tend_events(now);
         let mut ended = Vec::new();
         let mut i = 0;
@@ -798,7 +765,7 @@ impl PaneProvider for CommandProvider {
         let Some(run) = self.spawn(cap, inputs) else {
             return self.answer_at_next_ready(id, Outcome::Unsupported);
         };
-        let now = (self.clock)();
+        let now = Instant::now();
         self.running.push(Running {
             id,
             cap,

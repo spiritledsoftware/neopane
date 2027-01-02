@@ -9,10 +9,10 @@
 //!   [`chrome`]; a terminal it can't place, under a pixel-sized node or in
 //!   two blocks, in an area of its own; `focus` from `status`.
 //! - [`chrome`] is the pane chrome in cells: the measured, scaled to the
-//!   window's font size, unless the shown tab's cells, by [`solve`], tell
-//!   another more than a cell away. The area, cells and inset over share,
-//!   is then the same from every pane of a tab within rounding: the app
-//!   gives each pane whole cells, about 1 ÷ its share cells off.
+//!   window's font size, unless the shown tab's cells, by a least-squares
+//!   fit, tell another more than a cell away. The area, cells and inset
+//!   over share, is then the same from every pane of a tab within rounding:
+//!   the app gives each pane whole cells, about 1 ÷ its share cells off.
 //! - [`measure_window`] gives `resize` the same chrome, and a tab's
 //!   extent, which the shown tab's cells tell for every tab of the window.
 //!
@@ -33,6 +33,7 @@ use super::window::Window;
 use super::{Failure, methods, needs};
 use crate::config::Capability;
 use crate::providers::builtin::Given;
+use crate::providers::measure::{least_squares, line_extent};
 
 /// What `report_layout` has, of its 1 s.
 const LAYOUT_TIME: Duration = Duration::from_millis(900);
@@ -40,18 +41,7 @@ const LAYOUT_TIME: Duration = Duration::from_millis(900);
 /// The live layout, as one line of JSON, or why there's none; its
 /// warnings on stderr.
 pub(super) fn report_layout(given: &Given) -> Result<String, Failure> {
-    let (report, warnings) = report_layout_within(given, LAYOUT_TIME)?;
-    for warning in warnings {
-        eprintln!("herdr-app report_layout: {warning}");
-    }
-    Ok(report)
-}
-
-/// `report_layout`, its requests and `herdr-app status` having `time`:
-/// the report, and its warnings. Without a window to ask, the report has
-/// no focus, which a warning says.
-fn report_layout_within(given: &Given, time: Duration) -> Result<(String, Vec<String>), Failure> {
-    let mut core = Core::of(given, time)?;
+    let mut core = Core::of(given, LAYOUT_TIME)?;
     let window = Window::of(given);
     needs(&core, methods(Capability::ReportLayout), || window.clone())?;
     let doc = core.doc().map_err(String::from)?;
@@ -63,7 +53,10 @@ fn report_layout_within(given: &Given, time: Duration) -> Result<(String, Vec<St
         .ok();
     let (report, more) = layout(&doc, &listed, status.as_ref())?;
     warnings.extend(more);
-    Ok((report.to_string(), warnings))
+    for warning in warnings {
+        eprintln!("herdr-app report_layout: {warning}");
+    }
+    Ok(report.to_string())
 }
 
 /// A pane's chrome at [`MEASURED_FONT`], in columns and rows (SPI-1214),
@@ -79,18 +72,11 @@ const MEASURED_FONT: f64 = 14.0;
 /// to be wrong, and the measured font size is used.
 const FONTS: std::ops::RangeInclusive<f64> = 4.0..=200.0;
 
-/// How much the shown tab's shares along an axis must differ, the
-/// largest less the smallest, for its cells to tell the chrome. The app
-/// gives each pane whole cells, so a cell of rounding in one pane moves
-/// the solve by its share over the spread: about half a cell for shares
-/// of 1 and 0.5, as much as 2.5 cells at this least spread (0.625 and
-/// 0.375).
-const SPREAD: f64 = 0.25;
-
 /// How far, in cells, a solve must be from the measured chrome to be
 /// taken instead: closer, it is taken for the cells' rounding, which at
 /// the spreads common in a tab, halves and quarters, moves it about a
-/// cell; it can move it more where shares differ by little ([`SPREAD`]).
+/// cell; it can move it more where shares differ by little
+/// ([`measure::SPREAD`](crate::providers::measure::SPREAD)).
 /// Compared with [`NOISE`] to spare.
 const TRUSTED: f64 = 1.0;
 
@@ -196,8 +182,8 @@ fn doubled(doc: &Value, p: &Pane) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Measure {
     pub chrome: [u32; 2],
-    /// A tab's columns and rows, chrome included, as [`extent`] tells
-    /// them; None along an axis no line across the tab crosses only
+    /// A tab's columns and rows, chrome included, as the line-extent scan
+    /// tells them; None along an axis no line across the tab crosses only
     /// measured panes.
     pub extent: [Option<f64>; 2],
 }
@@ -255,46 +241,9 @@ fn measure(
             let cells = cells_of(p, listed).filter(|_| measured(p))?[axis];
             (cells > 0).then_some(cells)
         };
-        extent(&all, axis, cells, chrome[axis])
+        line_extent(&all, |p| p.rect, axis, cells, chrome[axis])
     });
     Measure { chrome, extent }
-}
-
-/// A tab's outer extent along `axis`, of its panes `panes`: the cells, as
-/// `cells` gives them, and `chrome` of each pane one line across the tab
-/// crosses, a line through the middle of a pane. However the panes are
-/// split, such a line crosses the whole tab, so the sum holds whatever
-/// weights the cells were laid out by: cells read just after a
-/// `layout.resize`, laid out by the weights before it, tell it as well.
-/// Of the lines whose panes all have cells, the one crossing the fewest,
-/// with the least chrome to be off by; None if there's none.
-fn extent(
-    panes: &[Pane],
-    axis: usize,
-    cells: impl Fn(&Pane) -> Option<u32>,
-    chrome: u32,
-) -> Option<f64> {
-    let across = 1 - axis;
-    let mut best: Option<(usize, f64)> = None;
-    for line in panes
-        .iter()
-        .map(|p| p.rect[across] + p.rect[2 + across] / 2.0)
-    {
-        let crossed: Vec<&Pane> = panes
-            .iter()
-            .filter(|p| p.rect[across] <= line && line < p.rect[across] + p.rect[2 + across])
-            .collect();
-        let sum: Option<f64> = crossed
-            .iter()
-            .map(|p| cells(p).map(|c| f64::from(c + chrome)))
-            .sum();
-        if let Some(sum) = sum
-            && best.is_none_or(|(n, _)| crossed.len() < n)
-        {
-            best = Some((crossed.len(), sum));
-        }
-    }
-    best.map(|(_, sum)| sum)
 }
 
 /// The cols and rows of pane `p`'s terminal, if `listed` has it live.
@@ -340,37 +289,13 @@ fn chrome(shown: &[Pane], listed: &[Terminal], font: f64) -> [u32; 2] {
             .filter(|&(_, cells)| cells > 0)
             .map(|(share, cells)| (share, f64::from(cells)))
             .collect();
-        let solved = solve(&points)
+        let solved = least_squares(&points)
+            .map(|(_, chrome)| chrome)
             .filter(|k| (k - measured).abs() > TRUSTED + NOISE)
             .map(f64::round)
             .filter(|k| (0.0..=2.0 * measured).contains(k));
         solved.unwrap_or(measured) as u32
     })
-}
-
-/// The chrome, in cells, that `points`, each pane's share of its tab and
-/// its cells along one axis, tell, unrounded: fitting cells = share ×
-/// outer − chrome by least squares. None for fewer than two, or shares
-/// that don't differ by [`SPREAD`].
-fn solve(points: &[(f64, f64)]) -> Option<f64> {
-    if points.len() < 2 {
-        return None;
-    }
-    let shares = points.iter().map(|(s, _)| *s);
-    let spread = shares.clone().fold(f64::MIN, f64::max) - shares.fold(f64::MAX, f64::min);
-    if spread < SPREAD {
-        return None;
-    }
-    let n = points.len() as f64;
-    let mean_share = points.iter().map(|(s, _)| s).sum::<f64>() / n;
-    let mean_cells = points.iter().map(|(_, c)| c).sum::<f64>() / n;
-    let (mut covariance, mut variance) = (0.0, 0.0);
-    for (s, c) in points {
-        covariance += (s - mean_share) * (c - mean_cells);
-        variance += (s - mean_share).powi(2);
-    }
-    let outer = covariance / variance;
-    Some(outer * mean_share - mean_cells)
 }
 
 /// A block's pane id and its terminal.
@@ -502,6 +427,11 @@ pub(super) fn weight(size: &Value) -> Result<Option<f64>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The chrome `points` tell, unrounded.
+    fn solve(points: &[(f64, f64)]) -> Option<f64> {
+        least_squares(points).map(|(_, chrome)| chrome)
+    }
 
     /// A live terminal of `size`.
     fn term(address: &str, size: [u32; 2]) -> Terminal {

@@ -105,7 +105,7 @@ fn close(given: &Given) -> Result<(), Failure> {
     let terminal = parse_pane_id(&given.text("terminal")?)?;
     let mut daemon = Daemon::ready(given, CLOSE_TIME)?;
     let mut in_panes = false;
-    swap_cas_maybe_with_panes(&mut daemon, None, |structure, panes| {
+    swap_cas(&mut daemon, None, |structure, panes| {
         in_panes = panes.iter().any(|p| p.pane == terminal);
         close_pane(structure, terminal)
     })?;
@@ -133,41 +133,10 @@ fn cleanup_kill(daemon: &Daemon, pane: u64) -> Result<(), String> {
 }
 
 /// Runs an optimistic-concurrency `SwapLayout` loop starting from an
-/// optional prefetched `Inspect` until `swapped: true` or the connection's
-/// deadline expires.
-fn swap_cas_from(
-    daemon: &mut Daemon,
-    first: Option<Inspect>,
-    mut edit: impl FnMut(&mut Value) -> Result<(), String>,
-) -> Result<(), String> {
-    swap_cas_maybe_with_panes(daemon, first, |structure, _| {
-        edit(structure)?;
-        Ok(true)
-    })
-}
-
-/// Runs an optimistic-concurrency `SwapLayout` loop passing `Inspect.panes`
-/// to `edit`.
-fn swap_cas_with_panes(
-    daemon: &mut Daemon,
-    mut edit: impl FnMut(&mut Value, &[PaneInfo]) -> Result<(), String>,
-) -> Result<(), String> {
-    swap_cas_maybe_with_panes(daemon, None, |structure, panes| {
-        edit(structure, panes)?;
-        Ok(true)
-    })
-}
-
-/// Like [`swap_cas_from`], skipping `SwapLayout` when `edit` returns
-/// `Ok(false)`.
-fn swap_cas_maybe(
-    daemon: &mut Daemon,
-    mut edit: impl FnMut(&mut Value) -> Result<bool, String>,
-) -> Result<(), String> {
-    swap_cas_maybe_with_panes(daemon, None, |structure, _| edit(structure))
-}
-
-fn swap_cas_maybe_with_panes(
+/// optional prefetched `Inspect`, passing `Inspect.panes` to `edit`, until
+/// `swapped: true` or the connection's deadline expires; skips `SwapLayout`
+/// when `edit` returns `Ok(false)`.
+fn swap_cas(
     daemon: &mut Daemon,
     mut prefetched: Option<Inspect>,
     mut edit: impl FnMut(&mut Value, &[PaneInfo]) -> Result<bool, String>,

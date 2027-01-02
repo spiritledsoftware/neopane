@@ -3,18 +3,12 @@
 //! `TERN_PANE`, and the Tern daemon's `Welcome` protocol level, build, and
 //! floor check (`>= 87`).
 
-use std::time::Duration;
-
 use super::daemon::Daemon;
 use crate::attach::env_value;
 use crate::config::{Attach, TIME};
 
 /// Probes the Tern daemon for `attach`'s environment within [`TIME`].
 pub(crate) fn probe(attach: &Attach) -> TernReport {
-    probe_within(attach, TIME)
-}
-
-fn probe_within(attach: &Attach, time: Duration) -> TernReport {
     let shown = |v: &[u8]| String::from_utf8_lossy(v).into_owned();
     let socket = env_value(&attach.env, "TERN_PANE_SOCKET")
         .filter(|s| !s.is_empty())
@@ -27,7 +21,7 @@ fn probe_within(attach: &Attach, time: Duration) -> TernReport {
     let connected = match (&socket, &window) {
         (None, _) => Err("TERN_PANE_SOCKET isn't set".to_string()),
         (Some(_), None) => Err("TERN_WINDOW_KEY isn't set".to_string()),
-        (Some(socket), Some(window)) => Daemon::connect(socket.as_bytes(), window, time),
+        (Some(socket), Some(window)) => Daemon::connect(socket.as_bytes(), window, TIME),
     };
 
     let (protocol, build, answers, floor, error) = match connected {

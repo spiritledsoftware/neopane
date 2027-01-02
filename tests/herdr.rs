@@ -3,24 +3,13 @@
 //! each Neovim window a herdr pane of its own. A herdr client in a pty of
 //! fixed size gives the server its size, as a user's would.
 
-use std::time::{Duration, Instant};
+use std::ops::Deref;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 mod support;
 use support::*;
-
-/// Waits up to 20 s for `f` to make `want` true; what it last made.
-fn until<T>(want: impl Fn(&T) -> bool, f: impl Fn() -> T) -> T {
-    let due = Instant::now() + Duration::from_secs(20);
-    loop {
-        let got = f();
-        if want(&got) || Instant::now() > due {
-            return got;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-}
 
 /// The variables a daemon started in `tmp` keeps its files by.
 fn daemon_env(tmp: &std::path::Path) -> Vec<(String, std::ffi::OsString)> {
@@ -91,49 +80,17 @@ fn framed(layout: &Value) -> Framed {
 
 #[test]
 fn in_a_herdr_pane_a_split_opens_a_herdr_pane_beside_it_at_its_size_and_close_removes_it() {
-    if !have_nvim() || !have_herdr() {
+    let Some(mut live) = Live::start("hd-live") else {
         return;
-    }
-    let tmp = scratch("hd-live");
-    let exe = exe();
-    let env = daemon_env(&tmp);
-    let env: Vec<(&str, &std::ffi::OsStr)> = env
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.as_os_str()))
-        .collect();
-    let herdr = HerdrServer::start(&tmp, &env);
-    let origin = workspace(
-        &herdr,
-        &tmp,
-        Some(&[exe.to_str().unwrap(), "--name", "work"]),
-    );
-    // a client shows the focused tab, the daemon's, and gives every tab
-    // its size, a moment after it attaches; herdr draws, and so lays out
-    // as the screen a program is on says, only the tab a client shows
-    let mut client = herdr.attach(100, 30);
-    let area = || tab_of(&herdr, &origin)["area"].clone();
-    let sized = until(|a: &Value| a["width"] != 120, area);
-    assert_ne!(sized["width"], 120, "the client never gave its size");
-    let sock = base_of(&tmp).join("work/nvim.sock");
-    let ending = Ending {
-        sock: sock.clone(),
-        helpers: Vec::new(),
-        tmp: tmp.clone(),
     };
-    let log = || std::fs::read_to_string(base_of(&tmp).join("work/log")).unwrap_or_default();
-    let status = || json(&under(&tmp, &["status", "--json", "--name", "work"]));
     let panes = || {
-        tab_of(&herdr, &origin)["panes"]
+        tab_of(&live.herdr, &live.origin)["panes"]
             .as_array()
             .map_or(0, Vec::len)
     };
-
-    until_expr(&sock, "1", |_| true).expect("work's Neovim never answered");
-    let s = until(|s: &Value| s["provider"] == "herdr", status);
-    assert_eq!(s["provider"], "herdr", "{}", log());
     assert_eq!(panes(), 1);
     let tabs = || {
-        herdr.call("tab.list", json!({}))["tabs"]
+        live.herdr.call("tab.list", json!({}))["tabs"]
             .as_array()
             .unwrap()
             .len()
@@ -145,55 +102,61 @@ fn in_a_herdr_pane_a_split_opens_a_herdr_pane_beside_it_at_its_size_and_close_re
     // sizes, and :close removes it
     for (split, new_at) in [("vsplit", 0), ("belowright split", 1)] {
         // the daemon asks for half its origin, along the split, as a share
-        let (rows, cols) = herdr.pty_size(&origin).expect("the origin's size");
+        let (rows, cols) = live
+            .herdr
+            .pty_size(&live.origin)
+            .expect("the origin's size");
         let (along, axis, extent) = match new_at {
             0 => (cols, "x", "width"),
             _ => (rows, "y", "height"),
         };
         let asked = f64::from(along / 2) / f64::from(along);
-        remote_expr(&sock, &format!("execute('{split}')"))
-            .unwrap_or_else(|| panic!("{split}: no answer from Neovim: {}", log()));
-        assert_eq!(until(|n| *n == 2, panes), 2, "{split}: {}", log());
+        remote_expr(&live.ending.sock, &format!("execute('{split}')"))
+            .unwrap_or_else(|| panic!("{split}: no answer from Neovim: {}", live.log()));
+        assert_eq!(until(|n| *n == 2, panes), 2, "{split}: {}", live.log());
         // moved beside the origin before it is swapped to its left: wait
         // for the origin to be where it ends up
-        let placed = |l: &Value| framed(l).get(1 - new_at).map(|p| &p.0) == Some(&origin);
-        let layout = until(placed, || tab_of(&herdr, &origin));
+        let placed = |l: &Value| framed(l).get(1 - new_at).map(|p| &p.0) == Some(&live.origin);
+        let layout = until(placed, || tab_of(&live.herdr, &live.origin));
         let share = share_of(&layout, new_at, axis, extent);
         assert!(
             (share - asked).abs() <= cell(&layout, extent),
             "{split}: a share of {share}, asked {asked}: {layout}"
         );
         let sizes = framed(&layout);
-        assert_eq!(sizes[1 - new_at].0, origin, "{split}: {layout}");
+        assert_eq!(sizes[1 - new_at].0, live.origin, "{split}: {layout}");
         let new = sizes[new_at].0.clone();
-        let info = herdr.call("pane.process_info", json!({ "pane_id": new }));
+        let info = live
+            .herdr
+            .call("pane.process_info", json!({ "pane_id": new }));
         let argv = info["process_info"]["foreground_processes"][0]["argv"].to_string();
         assert!(argv.contains("\"attach\""), "{new} runs {argv}");
-        let s = until(|s: &Value| s["panes"] == 2, status);
-        assert_eq!(s["panes"], 2, "{split}: its attach never came: {}", log());
+        let s = until(|s: &Value| s["panes"] == 2, || live.status());
+        assert_eq!(
+            s["panes"],
+            2,
+            "{split}: its attach never came: {}",
+            live.log()
+        );
         // no tab left behind
         assert_eq!(tabs(), 1);
         // both ptys at their panes' sizes: the tab was laid out again
         for (pane, want) in sizes {
-            let got = until(|got| *got == Some(want), || herdr.pty_size(&pane));
-            let alive = client.alive();
+            let got = until(|got| *got == Some(want), || live.herdr.pty_size(&pane));
+            let alive = live.client.alive();
             assert_eq!(
                 got,
                 Some(want),
                 "{split}: {pane} in {layout} (client alive: {alive}): {}",
-                log()
+                live.log()
             );
         }
-        remote_expr(&sock, "execute('close')")
-            .unwrap_or_else(|| panic!("{split}: no answer from Neovim to :close: {}", log()));
-        assert_eq!(until(|n| *n == 1, panes), 1, "{split}: {}", log());
-        let s = until(|s: &Value| s["panes"] == 1, status);
-        assert_eq!(s["panes"], 1, "{split}: {}", log());
+        remote_expr(&live.ending.sock, "execute('close')")
+            .unwrap_or_else(|| panic!("{split}: no answer from Neovim to :close: {}", live.log()));
+        assert_eq!(until(|n| *n == 1, panes), 1, "{split}: {}", live.log());
+        let s = until(|s: &Value| s["panes"] == 1, || live.status());
+        assert_eq!(s["panes"], 1, "{split}: {}", live.log());
     }
-
-    drop(ending);
-    drop(herdr);
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 /// The share of `layout`'s area along `axis` (`x` or `y`, `extent` being
@@ -215,12 +178,19 @@ fn cell(layout: &Value, extent: &str) -> f64 {
 /// user's client attached, 100x30: everything ends as it drops, the
 /// server before its directory goes.
 struct Live {
-    client: HerdrClient,
+    client: PtyClient,
     herdr: HerdrServer,
-    ending: Ending,
+    base: support::LiveBase,
     /// The daemon's own pane.
     origin: String,
-    tmp: std::path::PathBuf,
+}
+
+impl Deref for Live {
+    type Target = support::LiveBase;
+
+    fn deref(&self) -> &support::LiveBase {
+        &self.base
+    }
 }
 
 impl Live {
@@ -248,15 +218,10 @@ impl Live {
         assert_ne!(sized["width"], 120, "the client never gave its size");
         let sock = base_of(&tmp).join("work/nvim.sock");
         let live = Live {
+            base: support::LiveBase::new(sock, tmp),
             client,
             herdr,
-            ending: Ending {
-                sock,
-                helpers: Vec::new(),
-                tmp: tmp.clone(),
-            },
             origin,
-            tmp,
         };
         let answered = until_expr(&live.ending.sock, "1", |_| true);
         assert!(
@@ -267,25 +232,6 @@ impl Live {
         let s = until(|s: &Value| s["provider"] == "herdr", || live.status());
         assert_eq!(s["provider"], "herdr", "{}", live.log());
         Some(live)
-    }
-
-    fn log(&self) -> String {
-        std::fs::read_to_string(base_of(&self.tmp).join("work/log")).unwrap_or_default()
-    }
-
-    fn status(&self) -> Value {
-        json(&under(&self.tmp, &["status", "--json", "--name", "work"]))
-    }
-
-    /// Runs `cmd` in Neovim, as `:execute` does.
-    fn ex(&self, cmd: &str) {
-        remote_expr(&self.ending.sock, &format!("execute('{cmd}')")).unwrap();
-    }
-
-    /// Types `keys` in Neovim's Normal mode, mappings and all, `\<C-w>`
-    /// as Vim's double-quoted strings read it.
-    fn normal(&self, keys: &str) {
-        remote_expr(&self.ending.sock, &format!("execute(\"normal {keys}\")")).unwrap();
     }
 
     /// Neovim's current window.
@@ -318,14 +264,11 @@ impl Live {
     /// before the act landed mustn't send either back.
     fn stays_on(&self, n: u32, pane: &str) {
         let want = (n.to_string(), pane.to_string());
-        let now = || {
-            let tab = remote_expr(&self.ending.sock, "tabpagenr()").unwrap_or_default();
-            (tab, self.focused())
-        };
-        assert_eq!(until(|got| *got == want, now), want, "{}", self.log());
-        let _ = self.status();
-        let _ = tab_of(&self.herdr, pane);
-        assert_eq!(now(), want, "it went back: {}", self.log());
+        let now = || (self.tab(), self.focused());
+        self.base.stays_on(want, now, || {
+            let _ = self.status();
+            let _ = tab_of(&self.herdr, pane);
+        });
     }
 
     /// `:vsplit`, once its pane has attached, been placed, sized, and

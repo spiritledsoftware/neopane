@@ -10,23 +10,12 @@
 //! when `CI` is set.
 
 use std::ffi::OsStr;
-use std::time::{Duration, Instant};
+use std::ops::Deref;
+use std::time::Duration;
 
 mod support;
 use neopane::name::NAME;
 use support::*;
-
-/// Waits up to 20 s for `f` to make `want` true; what it last made.
-fn until<T>(want: impl Fn(&T) -> bool, f: impl Fn() -> T) -> T {
-    let due = Instant::now() + Duration::from_secs(20);
-    loop {
-        let got = f();
-        if want(&got) || Instant::now() > due {
-            return got;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-}
 
 /// The daemon's variables, under `tmp`, with no config.
 fn daemon_env(tmp: &std::path::Path) -> Vec<(String, &OsStr)> {
@@ -203,12 +192,19 @@ fn in_a_zellij_pane_splits_open_panes_on_the_left_and_above_and_close_removes_th
 /// client attached to it that has typed a key, which zellij's focus
 /// actions move: everything ends as it drops.
 struct Live {
-    _client: ZellijClient,
-    ending: Ending,
+    _client: PtyClient,
     zellij: ZellijSession,
+    base: support::LiveBase,
     /// The daemon's pane.
     origin: String,
-    tmp: std::path::PathBuf,
+}
+
+impl Deref for Live {
+    type Target = support::LiveBase;
+
+    fn deref(&self) -> &support::LiveBase {
+        &self.base
+    }
 }
 
 impl Live {
@@ -230,15 +226,10 @@ impl Live {
         let origin = zellij.open(&env, &[exe.to_str().unwrap(), "--name", "work"]);
         zellij.run(&["close-pane", "--pane-id", "terminal_0"]);
         let live = Live {
+            base: support::LiveBase::new(base_of(&tmp).join("work/nvim.sock"), tmp),
             _client: client,
-            ending: Ending {
-                sock: base_of(&tmp).join("work/nvim.sock"),
-                helpers: Vec::new(),
-                tmp: tmp.clone(),
-            },
             zellij,
             origin,
-            tmp,
         };
         let answered = until_expr(&live.ending.sock, "1", |_| true);
         assert!(
@@ -258,25 +249,6 @@ impl Live {
         Some(live)
     }
 
-    fn log(&self) -> String {
-        std::fs::read_to_string(base_of(&self.tmp).join("work/log")).unwrap_or_default()
-    }
-
-    fn status(&self) -> serde_json::Value {
-        json(&under(&self.tmp, &["status", "--json", "--name", "work"]))
-    }
-
-    /// Runs `cmd` in Neovim, as `:execute` does.
-    fn ex(&self, cmd: &str) {
-        remote_expr(&self.ending.sock, &format!("execute('{cmd}')")).unwrap();
-    }
-
-    /// Types `keys` in Neovim's Normal mode, mappings and all, `\<C-w>`
-    /// as Vim's double-quoted strings read it.
-    fn normal(&self, keys: &str) {
-        remote_expr(&self.ending.sock, &format!("execute(\"normal {keys}\")")).unwrap();
-    }
-
     /// Waits for the client to focus `pane`; the panes the clients last
     /// focused.
     fn until_focused(&self, pane: &str) -> Vec<String> {
@@ -288,13 +260,10 @@ impl Live {
     /// act landed mustn't send either back.
     fn stays_on(&self, n: u32, pane: &str) {
         let want = (n.to_string(), vec![pane.to_string()]);
-        let now = || {
-            let tab = remote_expr(&self.ending.sock, "tabpagenr()").unwrap_or_default();
-            (tab, self.zellij.clients())
-        };
-        assert_eq!(until(|got| *got == want, now), want, "{}", self.log());
-        std::thread::sleep(Duration::from_millis(1000));
-        assert_eq!(now(), want, "it went back: {}", self.log());
+        let now = || (self.tab(), self.zellij.clients());
+        self.base.stays_on(want, now, || {
+            std::thread::sleep(Duration::from_millis(1000))
+        });
     }
 }
 

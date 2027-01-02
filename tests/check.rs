@@ -5,12 +5,12 @@
 mod support;
 
 use std::io::Read;
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use neopane::name::NAME;
-use support::{exe, scratch, without_provider_vars};
+use support::{exe, open_pty, scratch, without_provider_vars};
 
 /// A home of its own for one test, with `work/` to run in and the config,
 /// if any, at `~/.config/<name>/init.lua`.
@@ -70,25 +70,8 @@ struct Pty {
 
 impl Pty {
     fn open() -> Pty {
-        let (mut master, mut slave) = (-1, -1);
-        // SAFETY: valid out-pointers; no name, termios or size.
-        let rc = unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        };
-        assert_eq!(0, rc);
-        // SAFETY: openpty made both, and they are ours alone.
-        unsafe {
-            Pty {
-                master: OwnedFd::from_raw_fd(master),
-                slave: OwnedFd::from_raw_fd(slave),
-            }
-        }
+        let (master, slave) = open_pty(None);
+        Pty { master, slave }
     }
 
     /// Runs `command` in this terminal: its exit status and everything it

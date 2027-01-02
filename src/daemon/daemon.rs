@@ -581,6 +581,16 @@ impl Daemon {
         Ok(self.event_loop.add_timer(t as usize, ms, t as usize)?)
     }
 
+    /// Arms timer `token` for `due`, from `now`: the delay rounds up, so
+    /// the timer doesn't fire before the deadline.
+    pub(super) fn arm_timer_for(&self, token: Token, due: Instant, now: Instant) -> Result<()> {
+        let ms = due
+            .saturating_duration_since(now)
+            .as_micros()
+            .div_ceil(1000);
+        self.add_timer(token, u32::try_from(ms).unwrap_or(u32::MAX))
+    }
+
     /// Handles one loop event.
     fn handle(&mut self, e: Event) -> Result<()> {
         if e.token >= PENDING_BASE {
@@ -648,14 +658,8 @@ impl Daemon {
         if self.escape_timer_due.is_some_and(|armed| armed <= due) {
             return Ok(());
         }
-        let now = Instant::now();
-        // round up, so the timer doesn't fire before the deadline
-        let ms = due
-            .saturating_duration_since(now)
-            .as_micros()
-            .div_ceil(1000);
         self.escape_timer_due = Some(due);
-        self.add_timer(Token::EscapeTimer, u32::try_from(ms).unwrap_or(u32::MAX))
+        self.arm_timer_for(Token::EscapeTimer, due, Instant::now())
     }
 
     /// The escape timer fired: an ESC still waiting in a pane whose deadline
@@ -986,6 +990,11 @@ impl Daemon {
         if p.terminal.is_some() || p.layer.is_some() || self.is_current_win(win) {
             return Ok(());
         }
+        self.make_pane_current(id)
+    }
+
+    /// Makes pane `id` current, clearing any current float, and draws it.
+    fn make_pane_current(&mut self, id: u32) -> Result<()> {
         let from_tab = self.current_pane().map(|p| p.tab);
         self.nvim.current_float = 0;
         self.make_current(id)?;
@@ -1011,9 +1020,11 @@ impl Daemon {
         let Some(p) = self.panes.by_id(id) else {
             return false;
         };
-        if p.neovim_window_handle == Some(self.nvim.current_win) {
-            return true;
-        }
+        p.neovim_window_handle == Some(self.nvim.current_win) || self.current_float_is(id)
+    }
+
+    /// Whether float group pane `id` holds Neovim's current float, if any.
+    fn current_float_is(&self, id: u32) -> bool {
         self.nvim.current_float != 0
             && floating_panes::layer_of_win(&self.grids, &self.panes, self.nvim.current_float)
                 .is_some_and(|q| q.id == id)
@@ -2313,13 +2324,8 @@ impl Daemon {
         if self.ask_timer_due.is_some_and(|armed| armed <= due) {
             return Ok(());
         }
-        // round up, so the timer doesn't fire before the deadline
-        let ms = due
-            .saturating_duration_since(Instant::now())
-            .as_micros()
-            .div_ceil(1000);
         self.ask_timer_due = Some(due);
-        self.add_timer(Token::AskTimer, u32::try_from(ms).unwrap_or(u32::MAX))
+        self.arm_timer_for(Token::AskTimer, due, Instant::now())
     }
 
     /// Does what became of the acts.
@@ -2467,15 +2473,7 @@ impl Daemon {
                 self.draw()
             }
             Ask::OpenFloat { .. } => {
-                if self.nvim.current_float != 0
-                    && floating_panes::layer_of_win(
-                        &self.grids,
-                        &self.panes,
-                        self.nvim.current_float,
-                    )
-                    .map(|p| p.id)
-                        == Some(pane_id)
-                {
+                if self.current_float_is(pane_id) {
                     self.focus_terminal(Some(&t));
                 }
                 Ok(())
@@ -2701,13 +2699,8 @@ impl Daemon {
         if self.attach_timer_due.is_some_and(|armed| armed <= due) {
             return Ok(());
         }
-        // round up, so the timer doesn't fire before the deadline
-        let ms = due
-            .saturating_duration_since(Instant::now())
-            .as_micros()
-            .div_ceil(1000);
         self.attach_timer_due = Some(due);
-        self.add_timer(Token::AttachTimer, u32::try_from(ms).unwrap_or(u32::MAX))
+        self.arm_timer_for(Token::AttachTimer, due, Instant::now())
     }
 
     /// The pane provider says it has focused `t`, at `now`. The user's move
@@ -2781,12 +2774,7 @@ impl Daemon {
         let Some(due) = self.focus.hold_due() else {
             return Ok(());
         };
-        // round up, so the timer doesn't fire before the hold ends
-        let ms = due
-            .saturating_duration_since(now)
-            .as_micros()
-            .div_ceil(1000);
-        self.add_timer(Token::FocusHoldTimer, u32::try_from(ms).unwrap_or(u32::MAX))
+        self.arm_timer_for(Token::FocusHoldTimer, due, now)
     }
 
     /// The hold timer fired, at `now`: the focus parked, its move never
@@ -2813,11 +2801,7 @@ impl Daemon {
         let Some(l) = self.panes.by_id(id).and_then(|p| p.layer) else {
             return Ok(());
         };
-        if self.nvim.current_float != 0
-            && floating_panes::layer_of_win(&self.grids, &self.panes, self.nvim.current_float)
-                .map(|q| q.id)
-                == Some(id)
-        {
+        if self.current_float_is(id) {
             return Ok(());
         }
         // hidden in another tab page: Neovim goes there, to the float
@@ -2856,12 +2840,7 @@ impl Daemon {
         if self.is_current_win(win) {
             return Ok(());
         }
-        let from_tab = self.current_pane().map(|p| p.tab);
-        self.nvim.current_float = 0;
-        self.make_current(id)?;
-        self.trace_tab_move(from_tab, id);
-        self.nvim.client.flush()?;
-        self.draw()
+        self.make_pane_current(id)
     }
 
     /// Traces pane `id` becoming the current pane after a pane of tab page
@@ -3051,13 +3030,8 @@ impl Daemon {
         if self.area_timer_due.is_some_and(|armed| armed <= due) {
             return Ok(());
         }
-        // round up, so the timer doesn't fire before the deadline
-        let ms = due
-            .saturating_duration_since(Instant::now())
-            .as_micros()
-            .div_ceil(1000);
         self.area_timer_due = Some(due);
-        self.add_timer(Token::AreaTimer, u32::try_from(ms).unwrap_or(u32::MAX))
+        self.arm_timer_for(Token::AreaTimer, due, Instant::now())
     }
 
     /// A `report_layout` couldn't be done. A failed one keeps the last
@@ -3164,6 +3138,15 @@ impl Daemon {
             } else {
                 self.geometry().pane_origin(p)
             };
+            let opts = Opts {
+                focused: focused == Some(id),
+                origin,
+                skip: &pane_skip,
+                own: &own,
+                tabline: tabline.cells.as_deref(),
+                tabline_col: tabline.col,
+                tabline_dirty,
+            };
             let drawn = if let Some(l) = p.layer {
                 let members = float_groups::members(&self.grids, &l.group);
                 let s: &mut Surface = self.panes.list[i].terminal_surface.as_deref_mut().unwrap();
@@ -3191,34 +3174,13 @@ impl Daemon {
                         separators: &separators,
                         separator,
                     },
-                    Opts {
-                        focused: focused == Some(id),
-                        origin,
-                        skip: &pane_skip,
-                        own: &own,
-                        tabline: tabline.cells.as_deref(),
-                        tabline_col: tabline.col,
-                        tabline_dirty,
-                    },
+                    opts,
                     &mut s.writer,
                 )
             } else if caught_up {
                 let grid = geometry::grid_of_pane(&self.grids, p);
                 let s: &mut Surface = self.panes.list[i].terminal_surface.as_deref_mut().unwrap();
-                s.view.frame(
-                    &mut self.grids,
-                    grid,
-                    Opts {
-                        focused: focused == Some(id),
-                        origin,
-                        skip: &pane_skip,
-                        own: &own,
-                        tabline: tabline.cells.as_deref(),
-                        tabline_col: tabline.col,
-                        tabline_dirty,
-                    },
-                    &mut s.writer,
-                )
+                s.view.frame(&mut self.grids, grid, opts, &mut s.writer)
             } else {
                 false
             };
@@ -3649,6 +3611,8 @@ mod self_attach_tests;
 mod slow_terminal_tests;
 #[cfg(test)]
 mod tab_area_tests;
+#[cfg(test)]
+mod test_pump;
 
 #[cfg(test)]
 mod tests {
@@ -3987,6 +3951,27 @@ mod tests {
         }
     }
 
+    /// The arguments of every `NAME.method(...)` call in raw msgpack `all`,
+    /// each array of `arity` values decoded by `read`, in order.
+    fn rpc_calls<T>(
+        all: &[u8],
+        method: &str,
+        arity: u32,
+        mut read: impl FnMut(&mut msgpack::Decoder<'_>) -> T,
+    ) -> Vec<T> {
+        let call = format!("{NAME}.{method}(...)");
+        let call = call.as_bytes();
+        let mut sent = Vec::new();
+        let mut at = 0;
+        while let Some(i) = all[at..].windows(call.len()).position(|w| w == call) {
+            at += i + call.len();
+            let mut args = msgpack::Decoder::of(&all[at..]);
+            assert_eq!(Some(msgpack::Token::Array(arity)), args.next().unwrap());
+            sent.push(read(&mut args));
+        }
+        sent
+    }
+
     /// The tabline widths a daemon sent Neovim, in order; None for nil.
     fn tabline_widths_sent(fx: TablineFixture) -> Vec<Option<i64>> {
         let TablineFixture { terminals, fx } = fx;
@@ -3997,21 +3982,13 @@ mod tests {
         drop(d);
         let mut all = Vec::new();
         nvim_end.read_to_end(&mut all).unwrap();
-        let call = format!("{NAME}.set_tabline_width(...)");
-        let call = call.as_bytes();
-        let mut sent = Vec::new();
-        let mut at = 0;
-        while let Some(i) = all[at..].windows(call.len()).position(|w| w == call) {
-            at += i + call.len();
-            let mut args = msgpack::Decoder::of(&all[at..]);
-            assert_eq!(Some(msgpack::Token::Array(1)), args.next().unwrap());
-            sent.push(match args.next().unwrap() {
+        rpc_calls(&all, "set_tabline_width", 1, |args| {
+            match args.next().unwrap() {
                 Some(msgpack::Token::Int(n)) => Some(n),
                 Some(msgpack::Token::Nil) => None,
                 t => panic!("not a width: {t:?}"),
-            });
-        }
-        sent
+            }
+        })
     }
 
     /// A terminal of a live layout: its id, rect, and whether it floats.
@@ -4615,21 +4592,13 @@ mod tests {
     /// The sizes a daemon asked Neovim to give windows, in order: window,
     /// cols, rows.
     fn sizes_sent(all: &[u8]) -> Vec<[i64; 3]> {
-        let call = format!("{NAME}.size(...)");
-        let call = call.as_bytes();
-        let mut sent = Vec::new();
-        let mut at = 0;
-        while let Some(i) = all[at..].windows(call.len()).position(|w| w == call) {
-            at += i + call.len();
-            let mut args = msgpack::Decoder::of(&all[at..]);
-            assert_eq!(Some(msgpack::Token::Array(3)), args.next().unwrap());
+        rpc_calls(all, "size", 3, |args| {
             let mut n = || match args.next().unwrap() {
                 Some(msgpack::Token::Int(n)) => n,
                 t => panic!("not a size: {t:?}"),
             };
-            sent.push([n(), n(), n()]);
-        }
-        sent
+            [n(), n(), n()]
+        })
     }
 
     /// Window `win`, external, drawn on grid `grid` of `cols` x `rows`.

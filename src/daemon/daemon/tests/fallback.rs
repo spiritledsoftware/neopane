@@ -12,6 +12,15 @@ pub(super) struct Live {
     _helper: UnixStream,
 }
 
+impl Live {
+    /// Types `bytes` into the pane's terminal.
+    pub(super) fn keys(&self, bytes: &[u8]) {
+        // SAFETY: `bytes` is valid for its length.
+        let n = unsafe { libc::write(self.pty.master, bytes.as_ptr().cast(), bytes.len()) };
+        assert_eq!(bytes.len() as isize, n);
+    }
+}
+
 /// A terminal of `cols` x `rows` handed over on a helper's socket, as an
 /// attach brings it, and its other ends.
 fn attached_surface(cols: u16, rows: u16) -> (Box<Surface>, Live) {
@@ -94,21 +103,7 @@ fn a_failed_open_draws_its_window_in_its_origin_pane_and_warns() {
 
 /// Runs `d`'s loop, as `run` does, until `done`. Panics after 20 s.
 pub(super) fn pump(d: &mut Daemon, done: impl Fn(&Daemon) -> bool) {
-    const PUMP_TIMER: usize = usize::MAX;
-    let deadline = Instant::now() + Duration::from_secs(20);
-    let mut events = [Event::default(); 16];
-    while !done(d) {
-        assert!(Instant::now() < deadline, "timed out");
-        d.event_loop.add_timer(100, 50, PUMP_TIMER).unwrap();
-        let n = d.event_loop.wait(&mut events).unwrap().len();
-        for &e in &events[..n] {
-            if e.token != PUMP_TIMER {
-                d.handle(e).unwrap();
-            }
-        }
-        assert_eq!(None, d.stopped);
-        d.after_batch().unwrap();
-    }
+    super::super::test_pump::pump(d, |d| d, done);
 }
 
 /// A daemon over a real Neovim started with `flags`, such as `-o3`, and

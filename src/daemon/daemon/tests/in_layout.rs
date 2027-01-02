@@ -38,13 +38,6 @@ impl Three {
         })
     }
 
-    /// Types `bytes` into the pane's terminal.
-    fn keys(&self, bytes: &[u8]) {
-        // SAFETY: `bytes` is valid for its length.
-        let n = unsafe { libc::write(self.live.pty.master, bytes.as_ptr().cast(), bytes.len()) };
-        assert_eq!(bytes.len() as isize, n);
-    }
-
     /// Runs the daemon until Neovim's current window is `win`.
     fn until_current(&mut self, win: i64) {
         pump(&mut self.d, |d| d.nvim.current_win == win);
@@ -78,10 +71,10 @@ fn two_ctrl_w_l_in_a_pane_of_three_crosses_one_window_there_then_asks_to_focus_o
     };
     let [left, mid, right] = t.wins;
     t.until_current(left);
-    t.keys(b"\x17l");
+    t.live.keys(b"\x17l");
     t.until_current(mid);
     assert!(t.directions().is_empty());
-    t.keys(b"2\x17l");
+    t.live.keys(b"2\x17l");
     pump(&mut t.d, |d| {
         d.provider
             .as_ref()

@@ -7,7 +7,7 @@ use std::ffi::OsString;
 
 use super::is_pane_id;
 use super::server::Server;
-use crate::providers::builtin::Given;
+use crate::providers::builtin::{Direction, Given};
 
 /// The new pane's id, or why there's none.
 pub(super) fn open_beside(given: &Given) -> Result<String, String> {
@@ -15,18 +15,11 @@ pub(super) fn open_beside(given: &Given) -> Result<String, String> {
     let origin = pane_id(given, "origin")?;
     let words = attach_words(given)?;
     let mut args: Vec<OsString> = vec!["split-window".into(), "-d".into()];
-    let direction = given.var("direction").unwrap_or_default();
-    let (axis, before) = match direction.as_slice() {
-        b"left" => ("-h", true),
-        b"right" => ("-h", false),
-        b"up" => ("-v", true),
-        b"down" => ("-v", false),
-        other => {
-            return Err(format!(
-                "DIRECTION {:?} isn't left, right, up or down",
-                String::from_utf8_lossy(other)
-            ));
-        }
+    let (axis, before) = match given.direction()? {
+        Direction::Left => ("-h", true),
+        Direction::Right => ("-h", false),
+        Direction::Up => ("-v", true),
+        Direction::Down => ("-v", false),
     };
     args.push(axis.into());
     if before {

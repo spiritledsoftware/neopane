@@ -159,20 +159,38 @@ impl Daemon {
         Ok(id)
     }
 
-    /// Sends `Request::Inspect` and waits for its matching reply within
-    /// `due` (defaults to the connection's deadline).
-    pub(super) fn inspect_by(&mut self, due: Instant) -> Result<Inspect, String> {
+    /// Sends request frame `encode(id)`, for a fresh request id, and waits
+    /// until `due` for the reply `take` accepts; records `Failed` replies
+    /// and queues events met meanwhile.
+    fn request<T>(
+        &mut self,
+        due: Instant,
+        encode: impl FnOnce(u64) -> Vec<u8>,
+        mut take: impl FnMut(u64, Reply) -> Option<T>,
+    ) -> Result<T, String> {
         let id = self.next_req_id();
-        self.send(&proto::encode_inspect(id))?;
+        self.send(&encode(id))?;
         loop {
             match self.read_reply(Some(due))? {
-                Reply::Inspect(insp) if insp.id == id => return Ok(insp),
                 Reply::Error { id: eid, error } if eid == id => return Err(error),
                 Reply::Failed { pane, error } => self.failed.push((pane, error)),
                 Reply::Event(ev) => self.queued_events.push_back(ev),
-                _ => {}
+                other => {
+                    if let Some(value) = take(id, other) {
+                        return Ok(value);
+                    }
+                }
             }
         }
+    }
+
+    /// Sends `Request::Inspect` and waits for its matching reply within
+    /// `due` (defaults to the connection's deadline).
+    pub(super) fn inspect_by(&mut self, due: Instant) -> Result<Inspect, String> {
+        self.request(due, proto::encode_inspect, |id, reply| match reply {
+            Reply::Inspect(insp) if insp.id == id => Some(insp),
+            _ => None,
+        })
     }
 
     /// Sends `Request::Inspect` within the connection's deadline.
@@ -182,17 +200,15 @@ impl Daemon {
 
     /// Sends `Request::Process` for `pane` within the connection's deadline.
     pub(super) fn process(&mut self, pane: u64) -> Result<ProcessReply, String> {
-        let id = self.next_req_id();
-        self.send(&proto::encode_process(id, pane))?;
-        loop {
-            match self.read_reply(Some(self.due))? {
-                Reply::Process(proc) if proc.id == id => return Ok(proc),
-                Reply::Error { id: eid, error } if eid == id => return Err(error),
-                Reply::Failed { pane, error } => self.failed.push((pane, error)),
-                Reply::Event(ev) => self.queued_events.push_back(ev),
-                _ => {}
-            }
-        }
+        let due = self.due;
+        self.request(
+            due,
+            |id| proto::encode_process(id, pane),
+            |id, reply| match reply {
+                Reply::Process(proc) if proc.id == id => Some(proc),
+                _ => None,
+            },
+        )
     }
 
     /// Sends `Request::Spawn` (no direct reply; follow with [`Self::inspect`]
@@ -211,17 +227,15 @@ impl Daemon {
     /// Sends `Request::SwapLayout` and waits for its matching
     /// `Reply::LayoutSwapped`.
     pub(super) fn swap_layout(&mut self, base: u64, json: &str) -> Result<LayoutSwapped, String> {
-        let id = self.next_req_id();
-        self.send(&proto::encode_swap_layout(id, base, json))?;
-        loop {
-            match self.read_reply(Some(self.due))? {
-                Reply::LayoutSwapped(swapped) if swapped.id == id => return Ok(swapped),
-                Reply::Error { id: eid, error } if eid == id => return Err(error),
-                Reply::Failed { pane, error } => self.failed.push((pane, error)),
-                Reply::Event(ev) => self.queued_events.push_back(ev),
-                _ => {}
-            }
-        }
+        let due = self.due;
+        self.request(
+            due,
+            |id| proto::encode_swap_layout(id, base, json),
+            |id, reply| match reply {
+                Reply::LayoutSwapped(swapped) if swapped.id == id => Some(swapped),
+                _ => None,
+            },
+        )
     }
 
     /// Sends idempotent `Request::Kill` for `pane`.

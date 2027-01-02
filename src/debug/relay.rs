@@ -241,20 +241,13 @@ pub fn shrink(stream: &UnixStream, bytes: i32) -> io::Result<()> {
 /// What the hello says of a terminal of `size` with no pty: this process's
 /// pid, environment and working directory, and no tty.
 fn terminal(size: Size) -> Terminal {
-    let mut env: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
-    for (k, v) in std::env::vars_os() {
-        let k = k.as_bytes().to_vec();
-        if !env.iter().any(|(seen, _)| *seen == k) {
-            env.push((k, v.as_bytes().to_vec()));
-        }
-    }
     Terminal {
         transport: Transport::Relay,
         size,
         pid: std::process::id(),
         tty: Vec::new(),
         tty_why: None,
-        env,
+        env: pane_helper::environment(),
         cwd: std::env::current_dir()
             .map(|d| d.as_os_str().as_bytes().to_vec())
             .unwrap_or_default(),

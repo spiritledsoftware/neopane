@@ -207,20 +207,7 @@ impl Rig {
 
     /// Runs the daemon's loop, as `run` does, until `done`. Panics after 20 s.
     pub(super) fn pump(&mut self, done: impl Fn(&Rig) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let mut events = [Event::default(); 16];
-        while !done(self) {
-            assert!(Instant::now() < deadline, "TestTimedOut");
-            self.d.event_loop.add_timer(100, 50, usize::MAX).unwrap();
-            let n = self.d.event_loop.wait(&mut events).unwrap().len();
-            for &e in &events[..n] {
-                if e.token != usize::MAX {
-                    self.d.handle(e).unwrap();
-                }
-            }
-            assert!(self.d.stopped.is_none(), "{:?}", self.d.stopped);
-            self.d.after_batch().unwrap();
-        }
+        super::test_pump::pump(self, |r| &mut r.d, done);
     }
 
     /// The window pane `id` shows, once it shows one drawn.
@@ -402,7 +389,7 @@ fn an_attach_from_neovims_own_terminal_is_refused_and_one_from_a_pty_inside_it_i
         if !pty.is_empty() {
             break pty;
         }
-        rig.pump(|_| true);
+        super::test_pump::pump_once(&mut rig, |r| &mut r.d);
     };
     // from the terminal itself, and from a pty a tmux in it would make
     for (tty, nested) in [(pty, true), (b"/dev/ttys999".to_vec(), false)] {
