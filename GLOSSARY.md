@@ -181,7 +181,7 @@ The tab page a window belongs to: the one it was opened in, or for a split, its 
 _Avoid_: owning tab, the window's tab page
 
 **Tab page area**:
-Where `open_tab_page` puts one tab page's window panes, apart from other tab pages': a tmux window, a herdr tab, a Herdr app tab or a Tern tab, each a layout area of its own, or a Rex floating pane over the Rex window. A tab page without one is drawn in the pane it opened in.
+Where `open_tab_page` puts one tab page's window panes, apart from other tab pages': a tmux window, a herdr tab, a zellij tab, a Herdr app tab or a Tern tab, each a layout area of its own, or a Rex floating pane over the Rex window. A tab page without one is drawn in the pane it opened in.
 _Avoid_: tab layer, floating tab page, tab (on its own)
 
 ### Pane providers

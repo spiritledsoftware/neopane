@@ -1,5 +1,7 @@
 # The Herdr app's pane provider is a built-in of its own, named herdr-app
 
+Amended by ADR 0022: Tern is proved after herdr-app, before Rex.
+
 The Herdr desktop app gets a built-in pane provider of its own,
 `BuiltinTable::HerdrApp` in `src/providers/herdr_app/`, named `herdr-app` as
 a string (its table's `name`, `provider show herdr-app`, `{exe} provider

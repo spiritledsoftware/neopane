@@ -695,10 +695,10 @@ stderr also gets `neopane: no daemon is running`, and it exits 0.
 ```text
 NAME     PANES   UNSAVED  PROVIDER  DIRECTORY
 notes    0       2        none      ~/notes
-scratch  0 kept  0        none      /tmp/scratch
-work     3       0        rex       ~/src/neorex
 old      -       -        -         (neopane 0.0.9, attach protocol 0)
+scratch  0 kept  0        none      /tmp/scratch
 stuck    -       -        -         (didn't answer in 2 s)
+work     3       0        rex       ~/src/neorex
 ```
 
 - PANES: the Neovim panes attached, window and float group panes alike,
@@ -722,9 +722,8 @@ work
   unsaved    README.md, src/main.rs
   stays      while something is unsaved
   provider   rex
-             has: open_beside, open_float, open_tab_page, close, find,
-                  place_beside, resize, focus, focus_direction, report_layout,
-                  events
+             has: close, find, place_beside, resize, focus, focus_direction,
+                  report_layout, events, open_beside, open_float, open_tab_page
              found unsupported: open_float
   address    /tmp/neopane-501/work/sock
   pid        4242
@@ -770,7 +769,7 @@ for `status` the one object:
 {"name":"work","address":"/tmp/neopane-501/work/sock","pid":4242,
  "build":"neopane 0.1.0 (a1b2c3d, 2026-11-09)","v":1,"same_version":true,
  "dir":"/Users/ian/src/neorex","panes":3,"unsaved":["/Users/ian/src/neorex/README.md"],
- "provider":"rex","capabilities":["open_beside","close","find"],"unsupported":[],
+ "provider":"rex","capabilities":["close","find","open_beside"],"unsupported":[],
  "kept":false,"log":"/tmp/neopane-501/work/log","terminals":["/dev/ttys004"]}
 {"name":"old","address":"…","pid":77,"build":"neopane 0.0.9","v":0,"same_version":false}
 {"name":"stuck","address":"…","error":"didn't answer in 2 s"}
@@ -847,7 +846,8 @@ saying why, and starts nothing:
 ### Accepted, with care
 
 - `-u`, `--clean`, `--noplugin`, `-i`: work, but the daemon's own `--cmd
-  "let g:neopane = 1"` and its window script still run first.
+  "let g:neopane = 1"` still runs before your config, and its window script
+  still runs once Neovim starts.
 - `-o`, `-O`, `-p`, `-d`, `-S`: windows and tab pages open as at any start:
   the current tab page's other windows get terminals of their own once the
   pane provider is chosen, and every other tab page gets its place when

@@ -161,9 +161,9 @@ which isn't counted as a move.)
 
 L4 with tracing off has no numbers of its own, since the timestamps are
 the traces. Off, the key path is as before but for one atomic load at each
-trace point and a flag the forwarder sets: no syscall and no allocation,
-which `log`'s tests check of the trace buffer. The time a read came was
-already taken for the escape timeout; it's now taken right after the read.
+trace point and a flag the forwarder sets: no syscall and no allocation.
+The time a read came was already taken for the escape timeout; it's now taken
+right after the read.
 
 L9's points fire from SPI-639 (#101). Its baseline is from that change's
 build, on the same machine, with `scripts/latency.sh split 55` run 3 times:
@@ -212,8 +212,10 @@ The built-in tmux pane provider (ADR 0016) runs each act as a process of
 neopane's own binary, which runs `tmux` once or more. Its budget is
 informational, not a gate: median ≤ 15 ms and p95 ≤ 40 ms for the focus
 acts, `focus` and `focus_direction`; `open_beside` is recorded beside them.
-`focus` is one `tmux` call; `focus_direction` two, `list-clients` for the
-window the latest client shows, then its guarded steps.
+`focus` is one `tmux` call; `focus_direction` two with a client,
+`list-clients` for the window the latest client shows, then its guarded
+steps; three without one, `list-clients`, `display-message` for tmux's own
+current window, then the guarded steps.
 
 ```sh
 scripts/latency-tmux.sh [N]
@@ -244,7 +246,7 @@ alongside, so these are high. Only `open_beside` was timed: `focus` and
 Recorded at SPI-1132 (f9298e1), the same machine and profile, N = 55, the
 1-minute load between 7 and 9, other agents' builds and tests alongside.
 On tmux 3.8, `focus` is over the budget's median by a few ms and inside its
-p95, and `focus_direction`, at two `tmux` calls, is over both. On 3.2a,
+p95, and `focus_direction`, at three `tmux` calls, is over both. On 3.2a,
 `focus` is inside it, and `focus_direction` a ms over its median. Each
 `tmux` call took about as long as `open_beside`'s one, so the time is
 tmux's own start and connection under load, not the acts'.

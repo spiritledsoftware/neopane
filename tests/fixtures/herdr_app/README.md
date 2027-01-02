@@ -1,8 +1,7 @@
 # Herdr app fixtures
 
-Replies recorded from a private hc core and Herdr app window (SPI-1214), for
-the fake core socket and fake `herdr-app` in the `herdr-app` pane provider's
-unit tests. The facts they show, how each was found, and the sandbox recipe:
+Replies recorded from a private hc core and Herdr app window (SPI-1214). The
+facts they show, how each was found, and the sandbox recipe:
 `docs/research/herdr-app.md`.
 
 Recorded on 2026-11-16 with **hc 0.1.21** (`hc --version`; `hello` answers

@@ -44,6 +44,13 @@ Amended by ADR 0016 (SPI-1131): with no config, the built-in default chooses
 tmux's built-in table in a tmux pane (`TERM_PROGRAM=tmux` and `TMUX` set),
 before Rex; `<name>.default` returns that table there.
 
+Amended by ADR 0019: the Herdr app joins the naming, by `HC_TERMINAL_ID` and
+`HC_TERMINAL_SOCKET`, and the proving order after zellij, before Rex.
+
+Amended by ADR 0022: Tern joins the naming, by `TERM_PROGRAM=tern`,
+`TERN_PANE`, `TERN_PANE_SOCKET` and `TERN_WINDOW_KEY`, and the proving
+order after herdr-app, before Rex.
+
 Amended by ADR 0012 before implementation: one-step capabilities come only
 from a pane provider returned whole.
 

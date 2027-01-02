@@ -44,15 +44,16 @@ live in a terminal you work in can steal its focus: the "Running it live" sectio
 
 - Keep a pull request to one change, with tests for what it fixes or adds.
 - Run `just test`, `just fmt` and `just lint` before you push. Run `just golden` too if you change what gets drawn
-  (`src/screen/`, `PaneView`). CI runs fmt, clippy and the tests on macOS and Linux, and checks the minimum Rust
-  version. Agents run targeted checks instead; see Verify in [AGENTS.md](AGENTS.md).
+  (`src/screen/`, `PaneView`). CI runs fmt, clippy and the tests on Linux, the tests on macOS for PRs that change
+  code, and checks the minimum Rust version. Agents run targeted checks instead; see Verify in
+  [AGENTS.md](AGENTS.md).
 - Update the README or `docs/` when you change what users see. A decision that is hard to reverse gets an ADR in
   `docs/adr/`.
-- A few rules are enforced by tests:
+- A few rules:
   - The core (`src/daemon/`, `src/screen/`, `src/nvim/`, `src/term/`) never names a pane provider's module
-    (`tests/boundary.rs`). Something only one pane provider needs goes behind a capability
+    (`tests/boundary.rs` fails if it does). Something only one pane provider needs goes behind a capability
     ([docs/capabilities.md](docs/capabilities.md)).
-  - Every user-visible name comes from `NAME` in `src/name.rs`, never a string literal.
+  - Every user-visible name comes from `NAME` in `src/name.rs`, never a string literal. No test enforces it.
   - A new note from Neovim changes both sides: `note` in `src/nvim/windows.lua`, and its parser in
     `src/nvim/windows.rs`.
 - `windows.lua` has no formatter: keep its two-space hand formatting.
