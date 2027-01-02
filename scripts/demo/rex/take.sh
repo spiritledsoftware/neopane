@@ -14,6 +14,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 demo="$(dirname "$here")"
 . "$demo/env.sh"
+. "$demo/take-lib.sh"
 tape="${1:?usage: $0 TAPE OUT.mp4}"
 out="${2:?usage: $0 TAPE OUT.mp4}"
 session=neopane-demo
@@ -27,9 +28,7 @@ font_size="${NEOPANE_DEMO_REX_FONT:-23}"
 # Rex's title bar, in points, cropped off: the social cut draws its own
 title=36
 
-if [ ! -x "$winrec" ] || [ "$here/winrec.swift" -nt "$winrec" ]; then
-  swiftc -O -swift-version 5 -o "$winrec" "$here/winrec.swift" 2>/dev/null
-fi
+build_winrec
 
 pref() { defaults read "$domain" "$1" 2>/dev/null || echo unset; }
 put_pref() {
@@ -58,8 +57,7 @@ was_open=
 pgrep -f "$exe" >/dev/null && was_open=1
 old_font="$(pref Workspace.terminalFontPointSize)"
 old_sidebar="$(pref Workspace.sidebarCollapsed)"
-focused="$(aerospace list-workspaces --focused)"
-visible="$(aerospace list-workspaces --monitor all --visible)"
+aero_save_workspaces
 
 restore() {
   rex kill "$session" >/dev/null 2>&1 || true
@@ -122,10 +120,7 @@ rex "do" -C "$client" session.select "session_id=$id" >/dev/null
 # then each monitor's workspace again, the focused one last
 aerospace workspace rexdemo
 sleep 1
-for ws in $visible; do
-  [ "$ws" = "$focused" ] || aerospace workspace "$ws"
-done
-aerospace workspace "$focused"
+aero_show_workspaces
 # Rex's toast for the session's selection goes, and rust-analyzer gets
 # a head start
 sleep 3
@@ -137,15 +132,4 @@ length="$(cat "$out.length")"
 # expects, the sides filled in Rex's background, as it's a little taller;
 # frames come only as the window changes, so they are filled in to a
 # steady 30 a second, up to the tape's length
-python3 - "$w" "$h" "$title" >"$out.crop" <<'EOF2'
-import sys
-w, h, top = (float(a) for a in sys.argv[1:4])
-fit = "scale=-2:996,pad=1920:996:(ow-iw)/2:0:color=0x191a20"
-if (h - top) / w < 996 / 1920:
-    fit = "scale=1920:-2,pad=1920:996:0:(oh-ih)/2:color=0x191a20"
-print(f"crop=iw:ih*{(h - top) / h:.5f}:0:ih*{top / h:.5f},{fit}")
-EOF2
-ffmpeg -v error -y -i "$out.vfr.mp4" \
-  -vf "$(cat "$out.crop"),fps=30,tpad=stop_mode=clone:stop_duration=10" \
-  -t "$length" -c:v libx264 -crf 18 -pix_fmt yuv420p "$out"
-rm -f "$out.vfr.mp4" "$out.length" "$out.crop"
+finish_take "$out" "$length" "$w" "$h" "$title" 0x191a20

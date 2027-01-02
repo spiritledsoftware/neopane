@@ -18,6 +18,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 demo="$(dirname "$here")"
 . "$demo/env.sh"
+. "$demo/take-lib.sh"
 tape="${1:?usage: $0 TAPE OUT.mp4}"
 out="${2:?usage: $0 TAPE OUT.mp4}"
 app=/Applications/Herdr.app/Contents/MacOS/Herdr
@@ -46,22 +47,16 @@ hc_exe="$(command -v hc || true)"
   echo "the Herdr app take needs hc, the hc core's command" >&2
   exit 1
 }
-if [ ! -x "$winrec" ] || [ "$demo/rex/winrec.swift" -nt "$winrec" ]; then
-  swiftc -O -swift-version 5 -o "$winrec" "$demo/rex/winrec.swift" 2>/dev/null
-fi
+build_winrec
 
 # What AeroSpace shows now, shown again once the window is hidden
-focused="$(aerospace list-workspaces --focused)"
-visible="$(aerospace list-workspaces --monitor all --visible)"
+aero_save_workspaces
 focused_window="$(aerospace list-windows --focused --format '%{window-id}' 2>/dev/null || true)"
 shown_again=
 show_again() {
   [ -n "$shown_again" ] && return 0
   shown_again=1
-  for ws in $visible; do
-    [ "$ws" = "$focused" ] || aerospace workspace "$ws" 2>/dev/null || true
-  done
-  aerospace workspace "$focused" 2>/dev/null || true
+  aero_show_workspaces
   if [ -n "$focused_window" ]; then
     aerospace focus --window-id "$focused_window" 2>/dev/null || true
   fi
@@ -212,15 +207,4 @@ length="$(cat "$out.length")"
 # expects, the sides filled in the app's background, as it's a little
 # taller; frames come only as the window changes, so they are filled in
 # to a steady 30 a second, up to the tape's length
-python3 - "$w" "$h" "$title" >"$out.crop" <<'EOF2'
-import sys
-w, h, top = (float(a) for a in sys.argv[1:4])
-fit = "scale=-2:996,pad=1920:996:(ow-iw)/2:0:color=0x16181a"
-if (h - top) / w < 996 / 1920:
-    fit = "scale=1920:-2,pad=1920:996:0:(oh-ih)/2:color=0x16181a"
-print(f"crop=iw:ih*{(h - top) / h:.5f}:0:ih*{top / h:.5f},{fit}")
-EOF2
-ffmpeg -v error -y -i "$out.vfr.mp4" \
-  -vf "$(cat "$out.crop"),fps=30,tpad=stop_mode=clone:stop_duration=10" \
-  -t "$length" -c:v libx264 -crf 18 -pix_fmt yuv420p "$out"
-rm -f "$out.vfr.mp4" "$out.length" "$out.crop"
+finish_take "$out" "$length" "$w" "$h" "$title" 0x16181a
