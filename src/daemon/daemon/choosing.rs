@@ -354,11 +354,7 @@ impl Daemon {
 
     /// Starts the choice timer for `due`.
     fn arm_choice_timer(&self, due: Instant) -> Result<()> {
-        let ms = due
-            .saturating_duration_since(Instant::now())
-            .as_micros()
-            .div_ceil(1000);
-        self.add_timer(Token::ChoiceTimer, u32::try_from(ms).unwrap_or(u32::MAX))
+        self.arm_timer_for(Token::ChoiceTimer, due, Instant::now())
     }
 
     /// The choice timer fired: a choice still unconfirmed at `now` is

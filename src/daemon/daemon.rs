@@ -583,7 +583,7 @@ impl Daemon {
 
     /// Arms timer `token` for `due`, from `now`: the delay rounds up, so
     /// the timer doesn't fire before the deadline.
-    fn arm_timer_for(&self, token: Token, due: Instant, now: Instant) -> Result<()> {
+    pub(super) fn arm_timer_for(&self, token: Token, due: Instant, now: Instant) -> Result<()> {
         let ms = due
             .saturating_duration_since(now)
             .as_micros()

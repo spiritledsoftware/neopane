@@ -332,9 +332,9 @@ fn in_tmux_3_8_select_pane_moves_neovims_current_window_and_no_client_is_added()
 /// A daemon in a pane of a private tmux server, with no config, and a
 /// client attached to it: everything ends as it drops.
 struct Live {
-    base: support::LiveBase,
     _client: PtyClient,
     tmux: TmuxServer,
+    base: support::LiveBase,
 }
 
 impl Deref for Live {

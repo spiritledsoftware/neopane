@@ -178,9 +178,9 @@ fn cell(layout: &Value, extent: &str) -> f64 {
 /// user's client attached, 100x30: everything ends as it drops, the
 /// server before its directory goes.
 struct Live {
-    base: support::LiveBase,
     client: PtyClient,
     herdr: HerdrServer,
+    base: support::LiveBase,
     /// The daemon's own pane.
     origin: String,
 }

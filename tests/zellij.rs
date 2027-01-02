@@ -192,9 +192,9 @@ fn in_a_zellij_pane_splits_open_panes_on_the_left_and_above_and_close_removes_th
 /// client attached to it that has typed a key, which zellij's focus
 /// actions move: everything ends as it drops.
 struct Live {
-    base: support::LiveBase,
     _client: PtyClient,
     zellij: ZellijSession,
+    base: support::LiveBase,
     /// The daemon's pane.
     origin: String,
 }

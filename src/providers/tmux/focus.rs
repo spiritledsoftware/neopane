@@ -41,7 +41,7 @@ pub(super) fn focus_direction(given: &Given) -> Result<(), String> {
         Some(window) => window,
         None => server.window_of(None)?,
     };
-    let direction = Direction::parse(&given.var("direction").unwrap_or_default())?;
+    let direction = given.direction()?;
     let args = steps(direction, count, &window);
     server.run(&args)?;
     Ok(())

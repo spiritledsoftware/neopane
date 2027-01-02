@@ -29,7 +29,7 @@ pub(crate) fn least_squares(points: &[(f64, f64)]) -> Option<(f64, f64)> {
         covariance += (s - mean_share) * (c - mean_cells);
         variance += (s - mean_share).powi(2);
     }
-    if variance <= 0.0 {
+    if !(variance > 0.0) {
         return None;
     }
     let outer = covariance / variance;
@@ -65,7 +65,7 @@ pub(crate) fn line_extent<T>(
         }
         let sum: Option<f64> = crossed
             .iter()
-            .map(|other| cells(other).map(|c| f64::from(c + chrome)))
+            .map(|other| cells(other).map(|c| f64::from(c) + f64::from(chrome)))
             .sum();
         if let Some(sum) = sum
             && best.is_none_or(|(n, _)| crossed.len() < n)
