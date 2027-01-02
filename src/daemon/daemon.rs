@@ -2,7 +2,6 @@
 //! window and a floating pane per group of floats that took focus. After
 //! each Neovim flush, `reconcile` gives new windows and float groups panes
 //! and hangs up panes whose windows closed; then every pane is drawn.
-// TODO: Needs a pretty major rewrite
 //
 // Ownership notes:
 // - The daemon owns the loop, the Neovim client and the pane provider
@@ -1029,18 +1028,14 @@ impl Daemon {
     }
 
     fn new_pane(&mut self, win: i64) -> Result<()> {
+        let sp = self.changes.split_of(win);
         // unshown until there's a pane provider to open it, or none
-        if self.waits_for_reach(self.changes.split_of(win)) {
+        if self.waits_for_reach(sp) {
             return Ok(());
         }
         // a size asked of it before it was external counts only in a pane
         // layout; a pane of its own is its size
-        let size = self
-            .pending_sizes
-            .iter()
-            .position(|&(w, ..)| w == win)
-            .map(|i| self.pending_sizes.swap_remove(i));
-        let sp = self.changes.split_of(win);
+        let size = self.pending_sizes.iter().copied().find(|&(w, ..)| w == win);
         if self.provider.is_none()
             || (sp.tab == 0 && !self.opens_terminal(sp))
             || self.tab_page_in_pane(sp)
@@ -1096,6 +1091,8 @@ impl Daemon {
             .and_then(|o| self.panes.by_terminal(o.as_str()))
             .and_then(|f| f.terminal_surface.as_ref())
             .map(|s| [s.view.cols, s.view.rows]);
+        // a pane of its own is its size
+        self.pending_sizes.retain(|&(w, ..)| w != win);
         let pane = self.panes.add_for_window(win);
         pane.tab = sp.tab;
         pane.shown_tab = sp.tab;
@@ -1286,6 +1283,7 @@ impl Daemon {
             && self.panes.by_id(id).unwrap().shows(win)
         {
             self.resize_in_layout(id, win, cols, rows);
+            self.pending_sizes.retain(|&(w, ..)| w != win);
         }
         true
     }
@@ -4768,5 +4766,60 @@ mod tests {
         );
         // the window is already gone
         assert_eq!(0, sent.name_closes());
+    }
+
+    #[test]
+    fn a_pending_size_waits_for_a_later_pane() {
+        // no origin pane to join yet: the size is kept for one that can
+        let mut fx = fixture();
+        fx.d.provider = None;
+        fx.d.nvim.ready = true;
+        note_split_from(&mut fx.d, 1001, 1000, false, true);
+        draw_external(&mut fx.d, 3, 1001, 80, 4);
+        fx.d.on_note(windows::Note::Resized {
+            win: 1001,
+            cols: 0,
+            rows: 5,
+        })
+        .unwrap();
+        fx.d.new_pane(1001).unwrap();
+        assert_eq!(1, fx.d.pending_sizes.len());
+
+        // an origin pane appears: the window joins it at its pending size
+        let mut p = Pane::from_neovim_window(1, 1000);
+        p.terminal_surface = Some(Surface::for_test(80, 21));
+        let id = fx.d.panes.add(p).id;
+        fx.d.nvim.current_win = 1000;
+        draw_external(&mut fx.d, 2, 1000, 80, 20);
+        fx.d.new_pane(1001).unwrap();
+        assert!(fx.d.pending_sizes.is_empty());
+        let pane = fx.d.panes.by_id(id).unwrap();
+        let (wins, _) = fx.d.laid_out_view(pane);
+        assert_eq!(
+            vec![(3, 0, 80, 5), (2, 5, 80, 15)],
+            wins.iter()
+                .map(|w| (w.grid, w.row, w.cols, w.rows))
+                .collect::<Vec<_>>()
+        );
+
+        // an own pane deferred while its origin's terminal is on its way
+        // keeps it until the pane is made, which then drops it
+        let mut fx = fixture();
+        fx.d.nvim.ready = true;
+        fx.d.nvim.current_win = 1001;
+        fx.d.panes.add_for_window(1000);
+        note_split_from(&mut fx.d, 1001, 1000, false, true);
+        fx.d.on_note(windows::Note::Resized {
+            win: 1001,
+            cols: 0,
+            rows: 5,
+        })
+        .unwrap();
+        fx.d.new_pane(1001).unwrap();
+        assert_eq!(1, fx.d.pending_sizes.len());
+        fx.d.panes.by_win_mut(1000).unwrap().terminal = Some(TerminalId::from("t"));
+        fx.d.new_pane(1001).unwrap();
+        assert!(fx.d.pending_sizes.is_empty());
+        assert!(fx.d.panes.by_win(1001).is_some());
     }
 }

@@ -218,16 +218,15 @@ pub(crate) fn reply(
 
 /// What `status` says of the daemon at `address`, logging to `log`, while
 /// it has nothing more to tell: no pane, no pane provider, nothing unsaved,
-/// and Neovim's directory unknown.
-pub(crate) fn idle_status(address: &super::dir::Address, log: &str) -> attach::Status {
+/// whether kept as `kept` says, and Neovim's directory unknown.
+pub(crate) fn idle_status(address: &super::dir::Address, log: &str, kept: bool) -> attach::Status {
     attach::Status {
         address: address.as_arg().as_encoded_bytes().to_vec(),
         panes: 0,
         unsaved: Vec::new(),
         provider: super::daemon::control::NoProvider::None.to_string(),
         dir: None,
-        // until #124
-        kept: Some(false),
+        kept: Some(kept),
         capabilities: Some(Vec::new()),
         unsupported: Some(Vec::new()),
         log: Some(log.as_bytes().to_vec()),

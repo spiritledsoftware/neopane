@@ -18,6 +18,40 @@ fn files(line: &str) -> Vec<OsString> {
 }
 
 #[test]
+fn attach_takes_pane_only_as_an_option() {
+    assert_eq!(
+        parse(&args("attach -- --pane")).unwrap(),
+        Command::AttachSelf(AttachSelf {
+            to: Target::Found,
+            provider: None,
+            file: Some(OsString::from("--pane")),
+            line: None,
+        })
+    );
+    assert_eq!(
+        parse(&args("attach --provider --pane")).unwrap(),
+        Command::AttachSelf(AttachSelf {
+            to: Target::Found,
+            provider: Some(OsString::from("--pane")),
+            file: None,
+            line: None,
+        })
+    );
+    match parse(&args("attach --address /tmp/a --pane 1-k3j9x2qpa8")).unwrap() {
+        Command::AttachPane {
+            address,
+            pane,
+            transport,
+        } => {
+            assert_eq!(address, OsString::from("/tmp/a"));
+            assert_eq!(pane, PaneId::parse("1-k3j9x2qpa8").unwrap());
+            assert_eq!(transport, None);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
 fn neovims_arguments_are_read_by_neovims_rules() {
     let none: Vec<OsString> = vec![];
     for (line, want) in [

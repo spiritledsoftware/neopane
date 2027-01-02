@@ -2205,6 +2205,16 @@ mod tests {
     }
 
     #[test]
+    fn going_to_an_invalid_window_leaves_the_current_one_alone() {
+        let Some(mut h) = Harness::start() else {
+            return;
+        };
+        let current = h.current();
+        h.sync(&format!("{NAME}.go(999999)"));
+        assert_eq!(current, h.current());
+    }
+
+    #[test]
     fn focusing_a_pane_of_another_tab_page_makes_that_tab_page_current() {
         let Some(mut h) = Harness::start() else {
             return;

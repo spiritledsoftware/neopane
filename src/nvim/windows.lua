@@ -1487,7 +1487,7 @@ function M.go(win)
     went = win
     api.nvim_set_current_tabpage(tab)
   end
-  if api.nvim_get_current_win() ~= win then api.nvim_set_current_win(win) end
+  if api.nvim_win_is_valid(win) and api.nvim_get_current_win() ~= win then api.nvim_set_current_win(win) end
 end
 
 -- Tab page `closing` is closing: the floats of other tab pages that sit in

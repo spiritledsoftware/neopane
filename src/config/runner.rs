@@ -231,10 +231,11 @@ impl Running {
         let status = match &got {
             // answered, or out of time: nothing it started may outlive it
             Ok(_) | Err(Some(_)) => self.kill_group(),
-            // it exited, or closed fd 4 before exiting
+            // it exited, or closed fd 4 before exiting: wait for its exit
+            // without reaping it, so its group is still ours to kill
             Err(None) => {
-                let status = wait_until(&mut self.child, deadline);
-                self.kill_group().or(status)
+                wait_until_exited(&mut self.child, deadline);
+                self.kill_group()
             }
         };
         drain(&mut self.output, |b| printed.add(b));
@@ -266,13 +267,27 @@ fn complete(bytes: &[u8]) -> Option<&[u8]> {
     bytes.get(4..4 + len)
 }
 
-fn wait_until(child: &mut Child, deadline: Instant) -> Option<ExitStatus> {
+/// Waits until `child` has exited or `deadline` has passed, without
+/// reaping it: its process group stays ours to signal until [`Running::kill_group`].
+fn wait_until_exited(child: &mut Child, deadline: Instant) {
+    let pid = child.id() as libc::id_t;
     loop {
-        if let Ok(Some(s)) = child.try_wait() {
-            return Some(s);
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: pid is our unreaped child, info is a valid siginfo_t, and
+        // WNOWAIT leaves the child for `kill_group` to reap.
+        let r = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        if r == 0 && (unsafe { info.si_pid() }) != 0 {
+            return;
         }
         if Instant::now() >= deadline {
-            return None;
+            return;
         }
         std::thread::sleep(Duration::from_millis(2));
     }

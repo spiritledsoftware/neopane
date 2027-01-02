@@ -252,6 +252,27 @@ fn running(pid: i32) -> bool {
 }
 
 #[test]
+fn a_config_that_exits_before_answering_keeps_its_status_and_ends_what_it_started() {
+    let f = Fixture::new("os.execute('sleep 30 4>&- >/dev/null 2>&1 & echo $! > pid') os.exit(7)");
+    let outcome = f.run();
+    assert_eq!(outcome.answer, Err(config::Failure::Exited(7)));
+    let pid: i32 = std::fs::read_to_string(f.dir.join("pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let mut alive = running(pid);
+    for _ in 0..100 {
+        if !alive {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        alive = running(pid);
+    }
+    assert!(!alive, "sleep {pid} outlived the config");
+}
+
+#[test]
 fn nothing_the_config_starts_outlives_it() {
     let f = Fixture::new(
         "os.execute('sleep 30 & echo $! > pid') \

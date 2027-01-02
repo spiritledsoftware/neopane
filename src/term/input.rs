@@ -1,4 +1,3 @@
-//! AI Generated, needs to be done properly
 //! Terminal input: turns the bytes a terminal sends into events.
 //!
 //! Keys arrive in a few shapes:
